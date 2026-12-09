@@ -92,6 +92,15 @@
 - Путь настраивается через `CAREERPILOT_CONFIG_DIR`
 - Тесты: 5 unit-тестов ✅
 
+### 9. LM Studio клиент (пакет `lmstudio`)
+**Путь:** `packages/lmstudio/`
+- `LMStudioClient` (httpx) → LM Studio API `:1234`, модель `prism-ml/bonsai-27b` (Bonsai 27B)
+- `chat()` / `chat_json()` / `is_available()`; `extract_json()` — парсинг JSON из-под code fence
+- Обвязка: `max_tokens ≥ 2000` (reasoning-модель), проверка `finish_reason`, сверка model id (LM Studio молча подменяет модель), `LMStudioUnavailable` при недоступном сервере
+- Проверено на живом Bonsai 2026-12-09: классификация → валидный JSON, ~51 с на вызов
+- Тесты: 13 unit-тестов (MockTransport) ✅
+- Схема интеграции: IDEA.md §6 (новая схема, отличается от старой: Python → Bonsai через LM Studio, cover letter — Hermes+Qwen3.6)
+
 ---
 
 ## ⚠️ Ограничения
@@ -129,9 +138,9 @@
     - Интегрирован в workflow: генерация → проверка → отправка
 
 ### План перехода на LM Studio
-13. **Qwen3.6-35B-A3B** — сложные задачи (анализ, cover letters) — скачивается
-14. **Bonsai 27B** — простые задачи (классификация) — скачивается
-15. **LM Studio API** (http://127.0.0.1:1234/v1) — единая точка доступа к моделям
+13. **Bonsai 27B** (`prism-ml/bonsai-27b`) — загружена в LM Studio, клиент `lmstudio` готов ✅; интеграция в filter.py/proposals.py — впереди
+14. **Qwen3.6-35B-A3B** — остаётся в Hermes Agent (рабочий режим), cover letters готовит Hermes, не Python
+15. **Проверка памяти** — одновременная работа моделей на M4 Pro 48 GB — не тестировалась
 
 ### Дополнительные источники (из Career_Agent)
 16. **RemoteOK** — ✅ API feed работает (https://remoteok.com/api)
@@ -186,6 +195,8 @@ CareerPilot/
 │   │   └── src/shared_browser/
 │   ├── dedup/                  ← дедупликация URL (dead_urls.json)
 │   │   └── src/dedup/
+│   ├── lmstudio/               ← клиент LM Studio API (Bonsai 27B)
+│   │   └── src/lmstudio/
 │   ├── upwork-mcp/             ← upwork MCP-сервер (:8931)
 │   │   └── src/upwork_mcp/
 │   │       ├── server.py
