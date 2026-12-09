@@ -1,0 +1,186 @@
+# CareerPilot — Статус системы (обновлено 2026-12-09)
+
+> Upwork + LinkedIn. Opera VPN для Upwork, LinkedIn напрямую.
+>
+> ## ⚙️ Конфигурация
+>
+> | Параметр | Значение |
+> |----------|----------|
+> | **Агент** | Hermes Agent |
+> | **Модель** | Qwen3.6-35B-A3B |
+> | **Запуск модели** | Внутри Hermes Agent (llamacpp) |
+> | **Железо** | Mac M4 Pro, 48 GB RAM |
+> | **Работа** | Локально |
+> | **Порт модели** | `http://127.0.0.1:18434/v1` (управляется Hermes) |
+> | **Рабочая папка** | `/Users/vadim/I/CareerPilot` |
+
+---
+
+## ✅ Что работает
+
+### 1. upwork-mcp (MCP-сервер)
+**Путь:** `packages/upwork-mcp/`
+**Сервер:** HTTP на порту 8931
+**Метод:** shared-browser (CDP :9222, Opera)
+
+**API-эндпоинты:**
+- `search_jobs` — поиск вакансий
+- `get_job` — детальная информация по URL
+- `list_job_links` — быстрый режим: только ссылки на вакансии
+- `profile.get` — чтение профиля
+- `proposals.create` — черновик отклика
+- `proposals.get` — список откликов
+- `contracts` — чтение контрактов
+- `messages` — чтение сообщений
+
+**Защита (из career-ops):**
+- SSRF validation — блокировка приватных IP
+- Cloudflare detection — проверка challenge страниц
+- JSON-LD extraction — structured data из страниц
+
+**Аутентификация:** Opera сессия, залогинен вручную (CDP :9222). Upwork через VPN.
+
+### 2. linkedin-mcp (MCP-сервер)
+**Путь:** `packages/linkedin-mcp/`
+**Сервер:** HTTP на порту 8932
+**Метод:** shared-browser (CDP :9222, Opera)
+
+**API-эндпоинты:**
+- `search_jobs` — поиск вакансий (с поддержкой easy_apply, work_type, time_posted)
+- `search_jobs_paginated` — поиск с пагинацией
+- `get_job_details` — парсинг страницы деталей
+- `filter_jobs` — 5-Point Check
+
+**Парсер:** `_parse_html` с fallback на SDUI (LinkedIn's новый UI)
+**CDP:** порт 9222 (Opera)
+
+### 3. shared-browser (общий клиент)
+**Путь:** `packages/shared-browser/`
+**Назначение:** единый CDP-клиент для Opera, используется всеми MCP-серверами
+
+### 4. Opera Browser (CDP :9222)
+**Split tunneling:**
+- Opera VPN включён для всех сайтов по умолчанию
+- **Upwork** → через VPN (для Беларуси)
+- **LinkedIn** → напрямую (`https://www.linkedin.com` в bypass)
+- Один профиль — сессия для обоих сайтов
+
+### 5. LLM: Qwen3.6-35B-A3B
+**Провайдер:** llamacpp (внутри Hermes Agent)
+**Endpoint:** `http://127.0.0.1:18434/v1`
+
+### 6. Фильтр вакансий (5-Point Check)
+**Путь:** `packages/upwork-mcp/src/upwork_mcp/tools/filter.py`
+**Формула:** score = payment(1) + hire(1) + hourly_min(1) + fresh(1) + proposals(1)
+**Passed:** score >= 3
+**Geo-блок:** IN / PK / SY → instant skip
+**Bonus:** hook-детекция (MVP, build-from-scratch, urgent)
+**Тесты:** 7 mock-вакансий, все прошли ✅
+
+### 7. Сбор вакансий (live)
+- **LinkedIn:** 20 вакансий React/remote, 7 Suitable (85-90% match)
+- **Upwork:** 3 вакансии, 2 Suitable (88-90% match)
+- Данные: title, company, location, posted, salary, URL, match%
+- Сохранено в `Jobs/2026-12-08.md` (Obsidian)
+
+---
+
+## ⚠️ Ограничения
+
+1. **Upwork Shadow DOM** — ссылки на вакансии недоступны через стандартные селекторы
+2. **Upwork proposals count** — общее число скрыто (tooltip), видны только этапы воронки
+3. **LLM недоступен напрямую** — Qwen только через Hermes Agent
+
+---
+
+## ❌ Не сделано
+
+### Критические
+1. **Дедупликация** — `dead_urls.json` существует, но пустой и не используется; вакансии могут обрабатываться повторно
+2. **Файлы промптов** — sys_prompt и user_prompt закодированы в коде (proposals.py), нет отдельных файлов
+3. **Калибровка фильтров** — пороги 5-Point Check могут требовать adjustment под реальные данные
+4. **End-to-end тест** — полный цикл: поиск → фильтр → черновик → лог — не протестирован
+
+### Архитектурные
+5. **Циклический запуск** — нет cron 30 min, только ручные прогоны
+6. **Telegram-бот** — не начат
+7. **Apple Reminders** — не начат
+
+### Ограничения платформ
+8. **Upwork Shadow DOM** — ссылки на вакансии недоступны через стандартные селекторы; нужно парсить через CDP ShadowRoot
+9. **Upwork proposals count** — общее число proposals скрыто (tooltip), видны только этапы воронки (interviewing, invites sent, unanswered invites)
+
+### LLM интеграция
+10. **Фильтрация вакансий (filter.py)** — Python-фильтр без LLM (score-based), можно улучшить через LLM-анализ
+11. **Генерация cover letter (proposals.py)** — Prompt закодирован, LLM недоступен из Python напрямую
+12. **Анализ требований** — Работает через Hermes Agent, но не интегрирован в автоматический flow
+
+### Проверка текстов
+13. **write-like-human** — ОБЯЗАТЕЛЬНЫЙ шаг для cover letters, ответов, email
+    - Убирает AI-паттерны, inflated language, шаблонные фразы
+    - Интегрирован в workflow: генерация → проверка → отправка
+
+### План перехода на LM Studio
+14. **Qwen3.6-35B-A3B** — сложные задачи (анализ, cover letters) — скачивается
+15. **Bonsai 27B** — простые задачи (классификация) — скачивается
+16. **LM Studio API** (http://127.0.0.1:1234/v1) — единая точка доступа к моделям
+
+### Дополнительные источники (из Career_Agent)
+17. **RemoteOK** — ✅ API feed работает (https://remoteok.com/api)
+18. **We Work Remotely** — ✅ RSS feed работает (https://weworkremotely.com/remote-jobs.rss)
+19. ~~**Remote.com**~~ — ❌ исключён (HTTP 451)
+
+---
+
+## 📍 Текущая точка
+
+**Проект на стадии прототипа.** Все ключевые компоненты работают, данные собираются и сохраняются.
+
+### Аудит после переименования (2026-12-09)
+- Переименование HR_Automatisation → CareerPilot: следы старого имени удалены из pyproject.toml (name → `careerpilot`) и заголовков IDEA.md / STATUS.md / SKILLS.md; uv.lock перегенерирован.
+- Исправлен deprecated `tool.uv.dev-dependencies` → `[dependency-groups] dev` в linkedin-mcp и shared-browser.
+- В корневой pyproject добавлена dev-группа (pytest, pytest-asyncio, bs4, lxml) — `uv sync && uv run pytest` работает из корня.
+- Устаревший тест test_tools.py приведён в соответствие с моделью (limit default 10, поле job_type вместо budget_min).
+- Тесты: 8 passed; 2 failed + 3 error — только окружение (Opera CDP :9222 и LLM :18434 не запущены).
+- `packages/upwork-mcp/~` (910 MB, Chrome-профиль из-нераскрытого `~`) — удалён 2026-12-09; рабочий профиль `~/.upwork-mcp/chrome-profile` (214 MB) не затронут.
+- Git: инициализирован, remote `https://github.com/233gme/CareerPilot.git`, первый коммит `b316ec1` запушен в `main` (51 файл). Встроенный `.git` upwork-mcp (клон vanooo/upwork-mcp) слит в monorepo.
+- Obsidian: папка `Agent/HR_Agent` → `Agent/CareerPilot`; ссылки обновлены в IDEA.md, SKILLS.md, Career_Agent/STATUS.md, Profile/profile.md.
+
+### Связанные проекты
+- **Career_Agent** — отдельный проект для career-ops интеграции
+  - Путь: `/Users/vadim/Library/Mobile Documents/iCloud~md~obsidian/Documents/Agent/Career_Agent`
+  - Статус: Рабочий прототип, полный цикл оценки вакансий работает
+
+### Следующие шаги по приоритету:
+1. Дедупликация (`dead_urls.json`)
+2. Вынести промпты в файлы
+3. Cron 30 min
+4. End-to-end тест
+5. Telegram-бот
+6. Apple Reminders
+
+## 📁 Структура проекта (Monorepo)
+
+```
+CareerPilot/
+├── pyproject.toml              ← workspace (общий .venv)
+├── uv.lock                     ← единый lock файл
+├── .venv/                      ← один venv для всех пакетов
+├── packages/
+│   ├── shared-browser/         ← общий CDP-клиент (Opera)
+│   │   └── src/shared_browser/
+│   ├── upwork-mcp/             ← upwork MCP-сервер (:8931)
+│   │   └── src/upwork_mcp/
+│   │       ├── server.py
+│   │       ├── tools/
+│   │       └── browser/
+│   └── linkedin-mcp/           ← linkedin MCP-сервер (:8932)
+│       └── src/linkedin_mcp/
+│           ├── server.py
+│           ├── tools/
+│           └── browser/
+├── IDEA.md
+├── STATUS.md
+└── SKILLS.md
+```
+

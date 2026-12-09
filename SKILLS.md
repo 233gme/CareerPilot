@@ -1,0 +1,368 @@
+# CareerPilot — Skills (процедурные знания)
+
+> Инструкции «как»: команды, селекторы, типичные ошибки, обходные пути.
+
+---
+
+## 1. Запуск проекта
+
+### ⚠️ ВАЖНО: Только Opera
+Chrome/Chromium **запрещены** для этого проекта. Всё только через Opera.
+Если Opera не запущена с CDP — сервер вернёт ошибку.
+
+### Запуск Opera с CDP
+```bash
+# Остановить старые процессы
+pkill -f "Opera" 2>/dev/null
+sleep 1
+
+# Запустить с CDP-портом
+"/Applications/Opera.app/Contents/MacOS/Opera" \
+  --remote-debugging-port=9222 \
+  --user-data-dir="$HOME/Library/Application Support/com.operasoftware.Opera" \
+  --no-first-run --no-default-browser-check
+```
+
+### Запуск MCP-серверов
+```bash
+# Активация venv
+source .venv/bin/activate
+
+# upwork-mcp (:8931)
+python -m upwork_mcp.server --http --port 8931
+
+# linkedin-mcp (:8932)
+python -m linkedin_mcp.server --http --port 8932
+```
+
+### Проверка работы
+```bash
+curl http://127.0.0.1:8931/   # upwork-mcp
+curl http://127.0.0.1:8932/   # linkedin-mcp
+```
+
+---
+
+## 2. Поиск вакансий
+
+### Upwork
+```
+URL: https://www.upwork.com/nx/find-work/best-matches?q=React+Next.js&f_EA=1
+Параметры:
+  q=       — ключевые слова
+  t=0      — hourly, t=1 — fixed
+  contractor_tier=1|2|3 — entry|intermediate|expert
+  f_EA=1   — easy apply
+```
+
+### LinkedIn
+```
+URL: https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?
+Параметры:
+  keywords=    — поиск
+  location=    — локация
+  distance=    — радиус (1-100 миль)
+  f_TPR=       — время: r86400|604800|2592000
+  f_JT=        — тип: full_time|part_time|contract
+  f_E=         — уровень: entry|associate|mid_senior|director
+  f_WT=        — формат: on_site|remote|hybrid
+  f_EA=1       — только easy apply
+  start=       — пагинация (каждая страница 10 результатов)
+```
+
+### RemoteOK (API, без браузера)
+```python
+# MCP tool: remote_ok_fetch(limit=50, tags=['react', 'typescript'])
+# API: https://remoteok.com/api
+# Возвращает: title, company, url, salary, location, tags
+# SSL context отключён (CERT_NONE) для локальной разработки
+```
+
+### We Work Remotely (RSS, без браузера)
+```python
+# MCP tool: weworkremotely_fetch(limit=50, category='programming')
+# RSS: https://weworkremotely.com/remote-jobs.rss
+# Возвращает: title, company, url, location, category
+# Парсинг через xml.etree.ElementTree
+```
+
+---
+
+## 3. Парсинг — селекторы и обходные пути
+
+### Upwork — защита от SSRF
+```python
+# validate_url() блокирует:
+# - приватные IP (127.0.0.1, 192.168.x.x, 10.x.x.x)
+# - link-local (169.254.169.254 — AWS metadata)
+# - localhost и localhost.localdomain
+# - metadata.google.internal
+# - не-http/https схемы
+
+from upwork_mcp.tools.utils import validate_url
+error = validate_url(url)
+if error:
+    return {"error": error["error"], "code": error["code"]}
+```
+
+### Upwork — Cloudflare детекция
+```python
+# check_cloudflare() проверяет:
+# - заголовки страниц ("Just a moment...", "Attention Required!")
+# - cf-browser-verification, cf-turnstile в контенте
+# - "Checking your browser" сообщения
+
+from upwork_mcp.tools.utils import check_cloudflare
+cf_error = await check_cloudflare(page)
+if cf_error:
+    return cf_error  # {"error": "...", "code": "bot_challenge"}
+```
+
+### Upwork — JSON-LD extraction
+```python
+# extract_jsonld() ищет <script type="application/ld+json">
+# Извлекает JobPosting structured data:
+# - title, description, datePosted
+# - employmentType, jobLocation, baseSalary
+
+from upwork_mcp.tools.utils import extract_jsonld
+jsonld = await extract_jsonld(page)
+if jsonld:
+    job["jsonld"] = jsonld
+```
+
+### Upwork — список вакансий
+```python
+# ВАЖНО: wait_until="domcontentloaded" вместо "networkidle"
+# Upwork рендерит контент динамически
+
+sections = await page.query_selector_all("section")
+title_link = await section.query_selector("h3 a, h4 a")
+title = await title_link.text_content()
+href = await title_link.get_attribute("href")
+
+# Обход Shadow DOM — если стандартные селекторы не работают:
+shadow = await page.evaluate("""
+  () => {
+    const shadow = document.querySelector('.shadow-root-class');
+    return shadow?.shadowRoot?.querySelectorAll('a');
+  }
+""")
+```
+
+### Upwork — детали вакансии
+```python
+# wait_until="networkidle" для полной загрузки
+desc_el = await page.query_selector("[data-test='description']")
+client_el = await page.query_selector("[data-test='client-info']")
+# payment_verified: ищем текст "Payment verified" в client-section
+```
+
+### LinkedIn — список вакансий
+```python
+cards = soup.select("div.base-search-card__info")
+# SDUI fallback (новое поколение LinkedIn):
+cards = soup.select("li, div.card, div[class*='card']")
+
+# Структура карточки:
+title_el = card.find("h3")
+company_el = card.find("h4")
+loc_el = card.find("span", class_="location")
+time_el = card.find("time")
+```
+
+### LinkedIn — детали вакансии
+```python
+desc = await browser.extract_text("[data-test-full-description]")
+company = await browser.extract_text("a[data-control-name] > h2")
+skills = await browser.extract_texts("[data-test-job-required-skills-tag]")
+applicants = await browser.extract_text("li.description__job-criteria-item")
+```
+
+---
+
+## 4. Фильтрация (5-Point Check)
+
+### Формула
+```python
+score = 0
+if payment_verified: score += 1
+if has_hire_history: score += 1
+if hourly_min >= 24.50: score += 1
+if posted_hours < 2: score += 1
+if proposals_count < 20: score += 1
+
+# Geo-блок (instant skip)
+if country in ("IN", "PK", "SY"): return False
+
+# Вердикт
+if score >= 3: "suitable"
+elif score >= 2: "relevant"
+else: "rejected"
+```
+
+### Hook-детекция
+```python
+HOOK_KEYWORDS = ["MVP", "build from scratch", "urgent", "long-term", "partner"]
+# Если текст содержит хотя бы один → +bonus к match%
+```
+
+---
+
+## 5. Работа с LLM
+
+### Проверка текстов (write-like-human)
+Все тексты для людей проходят через скилл `write-like-human`:
+
+| Текст | Когда | Скилл |
+|-------|-------|-------|
+| Cover letter | После генерации | `write-like-human` |
+| Ответ на сообщение | Перед отправкой | `write-like-human` |
+| Email | Перед отправкой | `write-like-human` |
+
+Скилл убирает:
+- AI-паттерны ("delve into", "tapestry", "landscape")
+- Inflated language ("underscores", "showcases", "pivotal")
+- Шаблонные фразы ("I hope this helps", "Let me know")
+- Excessive em dashes
+- Generic conclusions
+
+### Текущая архитектура (Hermes Agent)
+```python
+# LLM недоступен из Python напрямую
+# Qwen3.6 работает только внутри Hermes Agent
+
+# Правильный способ — через Hermes Agent
+# 1. Написать sys_prompt и user_prompt
+# 2. Передать Hermes Agent
+# 3. Получить ответ
+
+# Порт модели: http://127.0.0.1:18434/v1
+# Доступ только из Hermes Agent контекста, не из внешнего кода!
+```
+
+### План перехода (LM Studio)
+```python
+# LM Studio API: http://127.0.0.1:1234/v1
+# Модели: Qwen3.6-35B-A3B (сложные), Bonsai 27B (простые)
+
+# Python будет обращаться напрямую к LM Studio API:
+import requests
+
+response = requests.post(
+    "http://127.0.0.1:1234/v1/chat/completions",
+    json={
+        "model": "qwen3.6-35b-a3b",  # или bonsai-27b
+        "messages": [
+            {"role": "system", "content": "..."},
+            {"role": "user", "content": "..."}
+        ]
+    }
+)
+```
+
+### Распределение задач
+| Модель | Задачи |
+|--------|--------|
+| **Qwen3.6-35B-A3B** | Анализ требований, cover letters, рассуждения |
+| **Bonsai 27B** | Классификация, извлечение данных, простые проверки |
+
+---
+
+## 6. Obsidian-база
+
+### Структура (упрощена 2026-12-09)
+```
+~/Library/Mobile Documents/iCloud~md~obsidian/Documents/Agent/CareerPilot/
+├── Profile/
+│   ├── profile.md              ← единый профиль кандидата
+│   └── cv/
+│       ├── fullstack_ru.md
+│       ├── fullstack_en.md
+│       ├── frontend_ru.md
+│       └── frontend_en.md
+├── Jobs/
+│   ├── YYYY-MM-DD.md           ← дневные сводки
+│   └── _templates/
+│       ├── daily.md            ← шаблон дневного отчёта
+│       └── vacancy.md          ← шаблон вакансии
+├── Config/
+│   ├── settings.md             ← query-паттерны, правила
+│   ├── dead_urls.json          ← дедупликация
+│   └── _index.md               ← навигация
+└── _archive/                   ← старые версии
+```
+
+### Wikilinks в шаблонах
+```markdown
+## Related
+- [[../Profile/profile|Профиль]]
+- [[../Config/settings|Настройки]]
+```
+
+### Дневной отчёт
+- Файл: `Jobs/YYYY-MM-DD.md`
+- **Append only** — не перезаписывать
+- Группировка: LinkedIn, Upwork, RemoteOK, WWR
+- Шаблон: `Jobs/_templates/daily.md`
+
+### Миграция (2026-12-09)
+| Было | Стало |
+|------|-------|
+| `Candidate_Profile/` | `Profile/profile.md` |
+| `CV/` | `Profile/cv/` |
+| `Opportunities/` | `Jobs/` |
+| `Knowledge Base/` | `Config/` |
+| `templates/` | `Jobs/_templates/` |
+| `logs/`, `rejected/`, `suitable/` | удалены (пустые) |
+
+---
+
+## 7. Troubleshooting
+
+### Ошибка: "Connection refused" на CDP
+```bash
+# Opera не запущена или порт другой
+lsof -i TCP -nP | grep LISTEN | grep -i opera
+# Попробовать другой порт из списка
+CDP_PORTS = [9225, 9222, 64544, 9223, 9224, 9225]
+```
+
+### Ошибка: "Cloudflare challenge"
+```python
+# Решается только вручную — человек открывает Opera и решает челлендж
+# Код:
+if "moment" in title.lower():
+    print("Cloudflare challenge. Решите вручную в браузере.")
+    return False
+```
+
+### Ошибка: "ModuleNotFoundError"
+```bash
+# Пересобрать venv
+cd upwork-mcp
+uv pip install -e .
+cd linkedin-mcp
+uv pip install -e .
+cd shared-browser
+uv pip install -e .
+```
+
+### Ошибка: "Search не возвращает вакансии"
+```python
+# Причин может быть несколько:
+# 1. Wait too short — увеличить asyncio.sleep(2) → asyncio.sleep(4)
+# 2. wrong selector — проверить на странице через browser console
+# 3. Cloudflare — проверить наличие "moment" в title
+# 4. Неполный рендеринг — попробовать scroll + wait
+```
+
+---
+
+## 8. Добавление нового источника
+
+1. Создать `newsite-mcp/src/newsite_mcp/` с `server.py` и `tools/jobs.py`
+2. Добавить в `shared-browser/` поддержку нового браузера (если нужно)
+3. Обновить `IDEA.md` — добавить источник в архитектуру
+4. Обновить `SKILLS.md` — добавить селекторы и URL-паттерны
+5. Добавить фильтр в правила (settings.md)
