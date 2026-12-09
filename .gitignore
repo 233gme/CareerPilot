@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+dist/
+build/
+
+# uv
+# uv.lock is committed on purpose
+
+# Environments / secrets
+.env
+*.env
+
+# Browser profiles & automation artifacts
+~
+*/~
+.upwork-mcp/
+*-profile/
+*.log
+
+# OS
+.DS_Store
+
+# Personal data — not for public repo
+IDEA.md
+
+# IDE
+.idea/
+.vscode/

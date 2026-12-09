@@ -1,0 +1,199 @@
+"""Remote job boards provider.
+
+Fetches jobs from remote job aggregators (RemoteOK, We Work Remotely, etc).
+These sources have public APIs/RSS feeds — no browser automation needed.
+"""
+
+import asyncio
+import json
+import re
+import ssl
+import xml.etree.ElementTree as ET
+from typing import Any
+from urllib.request import urlopen, Request
+from urllib.error import URLError
+
+from .utils import validate_url
+
+# SSL context that skips verification (for local/controlled environments)
+SSL_CONTEXT = ssl.create_default_context()
+SSL_CONTEXT.check_hostname = False
+SSL_CONTEXT.verify_mode = ssl.CERT_NONE
+
+
+# ============================================================================
+# RemoteOK API
+# ============================================================================
+
+REMOTEOK_API = "https://remoteok.com/api"
+
+
+async def fetch_remoteok(limit: int = 50, tags: list[str] | None = None) -> list[dict]:
+    """Fetch jobs from RemoteOK public API.
+    
+    Args:
+        limit: Maximum number of jobs to return
+        tags: Filter by tags (e.g., ['react', 'typescript'])
+    
+    Returns:
+        List of job dicts with title, company, url, salary, location
+    """
+    try:
+        req = Request(REMOTEOK_API, headers={"User-Agent": "HR-Agent/1.0"})
+        with urlopen(req, timeout=30, context=SSL_CONTEXT) as resp:
+            data = json.loads(resp.read().decode())
+        
+        if not isinstance(data, list):
+            return []
+        
+        # First element is metadata, skip it
+        jobs = data[1:] if data and isinstance(data[0], dict) and 'last_updated' in data[0] else data
+        
+        results = []
+        for job in jobs:
+            if not isinstance(job, dict):
+                continue
+            
+            # Filter by tags if specified
+            if tags:
+                job_tags = [t.lower() for t in job.get('tags', [])]
+                if not any(tag.lower() in job_tags for tag in tags):
+                    continue
+            
+            salary_min = job.get('salary_min', 0)
+            salary_max = job.get('salary_max', 0)
+            
+            salary = None
+            if salary_min and salary_max and salary_min > 0:
+                salary = f"${salary_min:,}-${salary_max:,}/year"
+            elif salary_min and salary_min > 0:
+                salary = f"${salary_min:,}+/year"
+            
+            results.append({
+                'title': job.get('position', ''),
+                'company': job.get('company', ''),
+                'url': job.get('url', ''),
+                'location': job.get('location', ''),
+                'salary': salary,
+                'tags': job.get('tags', []),
+                'source': 'remoteok',
+                'date': job.get('date', ''),
+            })
+            
+            if len(results) >= limit:
+                break
+        
+        return results
+        
+    except Exception as e:
+        return [{'error': f'RemoteOK fetch failed: {str(e)}'}]
+
+
+# ============================================================================
+# We Work Remotely RSS
+# ============================================================================
+
+WWR_RSS = "https://weworkremotely.com/remote-jobs.rss"
+
+
+async def fetch_weworkremotely(limit: int = 50, category: str | None = None) -> list[dict]:
+    """Fetch jobs from We Work Remotely RSS feed.
+    
+    Args:
+        limit: Maximum number of jobs to return
+        category: Filter by category (e.g., 'programming', 'design')
+    
+    Returns:
+        List of job dicts
+    """
+    try:
+        req = Request(WWR_RSS, headers={"User-Agent": "HR-Agent/1.0"})
+        with urlopen(req, timeout=30, context=SSL_CONTEXT) as resp:
+            xml_text = resp.read().decode()
+        
+        root = ET.fromstring(xml_text)
+        channel = root.find('channel')
+        if channel is None:
+            return []
+        
+        results = []
+        for item in channel.findall('item'):
+            title = item.findtext('title', '')
+            link = item.findtext('link', '')
+            description = item.findtext('description', '')
+            pub_date = item.findtext('pubDate', '')
+            category_el = item.findtext('category', '')
+            
+            # Filter by category if specified
+            if category and category.lower() not in (category_el or '').lower():
+                continue
+            
+            # Clean title (often "Company: Job Title")
+            if ':' in title:
+                company, job_title = title.split(':', 1)
+                company = company.strip()
+                job_title = job_title.strip()
+            else:
+                company = ''
+                job_title = title
+            
+            # Extract location from description
+            location = ''
+            loc_match = re.search(r'Location:\s*([^<\n]+)', description)
+            if loc_match:
+                location = loc_match.group(1).strip()
+            
+            results.append({
+                'title': job_title,
+                'company': company,
+                'url': link,
+                'location': location,
+                'category': category_el,
+                'source': 'weworkremotely',
+                'date': pub_date,
+            })
+            
+            if len(results) >= limit:
+                break
+        
+        return results
+        
+    except Exception as e:
+        return [{'error': f'WWR fetch failed: {str(e)}'}]
+
+
+# ============================================================================
+# Combined fetch
+# ============================================================================
+
+async def fetch_all_remote_boards(
+    limit: int = 30,
+    tags: list[str] | None = None,
+    sources: list[str] | None = None,
+) -> dict[str, list[dict]]:
+    """Fetch jobs from all remote job boards.
+    
+    Args:
+        limit: Maximum jobs per source
+        tags: Filter tags (for RemoteOK)
+        sources: List of sources to fetch (default: all)
+    
+    Returns:
+        Dict with source names as keys and job lists as values
+    """
+    sources = sources or ['remoteok', 'weworkremotely']
+    results = {}
+    
+    tasks = []
+    if 'remoteok' in sources:
+        tasks.append(('remoteok', fetch_remoteok(limit, tags)))
+    if 'weworkremotely' in sources:
+        tasks.append(('weworkremotely', fetch_weworkremotely(limit)))
+    
+    for name, coro in tasks:
+        try:
+            results[name] = await coro
+        except Exception as e:
+            results[name] = [{'error': str(e)}]
+    
+    return results
