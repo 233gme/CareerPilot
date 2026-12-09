@@ -120,7 +120,7 @@
 
 ### Архитектурные
 4. **Циклический запуск** — нет cron 30 min, только ручные прогоны
-5. **Telegram-бот** — не начат
+5. **Telegram-бот** — бот подключён (глобальный Hermes gateway, `@no_stig_hermes_bot`), но отправка уведомлений не настроена (см. «Telegram-бот» в Current Point)
 6. **Apple Reminders** — не начат
 
 ### Ограничения платформ
@@ -171,6 +171,15 @@
 - Тесты: 5 unit-тестов пакета + смоук-тест (повторный проход → 0 новых); итог прогона — 13 passed.
 - Коммит `88a5cdb` запушен в `main`. Этап 9 плана IDEA.md закрыт.
 
+### Telegram-бот (2026-12-09)
+- Бот `@no_stig_hermes_bot` подключён как глобальный gateway Hermes (профиль `default`, polling mode); токен в `~/.hermes/.env` (`TELEGRAM_BOT_TOKEN`).
+- Доступ только у владельца (`TELEGRAM_ALLOWED_USERS=1152371368`).
+- Аватар бота заменён через Bot API `setMyProfilePhoto` (проверено: `ok: true`).
+- Старый бот `@ne_stig_hermes_bot` (с опечаткой в имени) удалён.
+- **Отправка уведомлений НЕ настроена:** `TELEGRAM_HOME_CHANNEL` / `TELEGRAM_CRON_THREAD_ID` закомментированы в `.env`, cron-задач на рассылку вакансий нет.
+- Режим топиков (`/topic`) не включён: у бота `has_topics_enabled: False` — требуется включить Threads Settings в BotFather.
+- Рабочая папка gateway-сессий: `terminal.cwd = /Users/vadim/I` (все проекты видны агенту).
+
 ### Связанные проекты
 - **Career_Agent** — отдельный проект для career-ops интеграции
   - Путь: `/Users/vadim/Library/Mobile Documents/iCloud~md~obsidian/Documents/Agent/Career_Agent`
@@ -180,7 +189,7 @@
 1. Вынести промпты в файлы
 2. Cron 30 min
 3. End-to-end тест
-4. Telegram-бот
+4. Telegram-бот: настроить отправку уведомлений (home channel / cron thread / топики)
 5. Apple Reminders
 
 ## 📁 Структура проекта (Monorepo)
