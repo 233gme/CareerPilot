@@ -13,6 +13,7 @@ dependencies = [
     "pydantic>=2.0.0",
     "python-dotenv>=1.0.0",
     "shared-browser",
+    "dedup",
 ]
 
 [project.scripts]
@@ -36,6 +37,7 @@ packages = ["src/upwork_mcp"]
 
 [tool.uv.sources]
 shared-browser = { workspace = true }
+dedup = { workspace = true }
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

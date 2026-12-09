@@ -316,6 +316,20 @@ response = requests.post(
 | `templates/` | `Jobs/_templates/` |
 | `logs/`, `rejected/`, `suitable/` | удалены (пустые) |
 
+### Дедупликация (пакет `dedup`)
+- Файл: `Config/dead_urls.json`, схема `{"last_search": iso, "urls": [...]}`.
+- Работает автоматически: `upwork_search_jobs(dedup=True)` и LinkedIn `/jobs/search*` (`"dedup": true` в теле запроса) фильтруют seen-URL и пишут новые в файл.
+- Нормализация: query-параметры (`?trk=...`) и `#fragment` отбрасываются — URL с трекерами не плодят дубли.
+- Ручная проверка/очистка:
+  ```bash
+  # сколько seen-URL
+  jq '.urls | length' ~/Library/Mobile\ Documents/iCloud~md~obsidian/Documents/Agent/CareerPilot/Config/dead_urls.json
+  # полная очистка (осторожно: все вакансии снова будут «новыми»)
+  echo '{"last_search": null, "urls": []}' > ~/Library/Mobile\ Documents/iCloud~md~obsidian/Documents/Agent/CareerPilot/Config/dead_urls.json
+  ```
+- Путь переопределяется переменной `CAREERPILOT_CONFIG_DIR`. Лимит — 5000 URL (старшие вытесняются).
+- Тесты: `uv run pytest packages/dedup/tests -q`.
+
 ---
 
 ## 7. Troubleshooting
