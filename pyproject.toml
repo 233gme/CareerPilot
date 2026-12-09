@@ -8,6 +8,7 @@ dependencies = [
     "upwork-mcp",
     "linkedin-mcp",
     "dedup",
+    "lmstudio",
 ]
 
 [dependency-groups]
@@ -24,6 +25,7 @@ members = [
     "packages/upwork-mcp",
     "packages/linkedin-mcp",
     "packages/dedup",
+    "packages/lmstudio",
 ]
 
 [tool.uv.sources]
@@ -31,6 +33,7 @@ shared-browser = { workspace = true }
 upwork-mcp = { workspace = true }
 linkedin-mcp = { workspace = true }
 dedup = { workspace = true }
+lmstudio = { workspace = true }
 
 [tool.ruff]
 line-length = 120
@@ -41,4 +44,5 @@ testpaths = [
     "packages/upwork-mcp/tests",
     "packages/linkedin-mcp/tests",
     "packages/dedup/tests",
+    "packages/lmstudio/tests",
 ]
