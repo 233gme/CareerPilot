@@ -19,6 +19,7 @@ from linkedin_mcp.tools.jobs import (
     search_jobs_paginated,
     get_job_details,
 )
+from dedup import DedupStore
 
 
 app = FastAPI(title="LinkedIn MCP Server", version="0.1.0")
@@ -43,6 +44,18 @@ class SearchRequest(BaseModel):
     work_type: str = ""
     easy_apply: bool = False
     limit: int = 20
+    dedup: bool = True
+
+
+def _apply_dedup(jobs: list[dict], enabled: bool) -> list[dict]:
+    """Filter out seen URLs and record all found URLs in dead_urls.json."""
+    if not enabled:
+        return jobs
+    store = DedupStore()
+    new_jobs = store.filter_new(jobs)
+    store.mark_seen([j.get("url", "") for j in jobs if j.get("url")])
+    store.save()
+    return new_jobs
 
 
 class FilterRequest(BaseModel):
@@ -98,7 +111,7 @@ async def api_search_jobs(req: SearchRequest):
             limit=req.limit,
         )
         jobs = await search_jobs_paginated(search_params)
-        return SearchResponse(success=True, data=jobs)
+        return SearchResponse(success=True, data=_apply_dedup(jobs, req.dedup))
     except Exception as e:
         return SearchResponse(success=False, data=[], error=str(e))
 
@@ -119,7 +132,7 @@ async def api_search_jobs_direct(req: SearchRequest):
             limit=req.limit,
         )
         jobs = await search_jobs(search_params)
-        return SearchResponse(success=True, data=jobs)
+        return SearchResponse(success=True, data=_apply_dedup(jobs, req.dedup))
     except Exception as e:
         return SearchResponse(success=False, data=[], error=str(e))
 

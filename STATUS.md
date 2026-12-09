@@ -83,6 +83,15 @@
 - Данные: title, company, location, posted, salary, URL, match%
 - Сохранено в `Jobs/2026-12-08.md` (Obsidian)
 
+### 8. Дедупликация (пакет `dedup`)
+**Путь:** `packages/dedup/`
+- `DedupStore` — загрузка/фильтрация/запись seen-URL в `Config/dead_urls.json` (Obsidian)
+- Нормализация URL: отбрасываются query-параметры (?trk=...) и фрагменты — один job = один URL
+- Атомарная запись (tmp + os.replace), лимит 5000 URL (старшие вытесняются)
+- Интеграция: `upwork_search_jobs` (параметр `dedup`, по умолчанию true), LinkedIn `/jobs/search` и `/jobs/search-direct` (поле `dedup` в запросе)
+- Путь настраивается через `CAREERPILOT_CONFIG_DIR`
+- Тесты: 5 unit-тестов ✅
+
 ---
 
 ## ⚠️ Ограничения
@@ -96,39 +105,38 @@
 ## ❌ Не сделано
 
 ### Критические
-1. **Дедупликация** — `dead_urls.json` существует, но пустой и не используется; вакансии могут обрабатываться повторно
-2. **Файлы промптов** — sys_prompt и user_prompt закодированы в коде (proposals.py), нет отдельных файлов
-3. **Калибровка фильтров** — пороги 5-Point Check могут требовать adjustment под реальные данные
-4. **End-to-end тест** — полный цикл: поиск → фильтр → черновик → лог — не протестирован
+1. **Файлы промптов** — sys_prompt и user_prompt закодированы в коде (proposals.py), нет отдельных файлов
+2. **Калибровка фильтров** — пороги 5-Point Check могут требовать adjustment под реальные данные
+3. **End-to-end тест** — полный цикл: поиск → фильтр → черновик → лог — не протестирован
 
 ### Архитектурные
-5. **Циклический запуск** — нет cron 30 min, только ручные прогоны
-6. **Telegram-бот** — не начат
-7. **Apple Reminders** — не начат
+4. **Циклический запуск** — нет cron 30 min, только ручные прогоны
+5. **Telegram-бот** — не начат
+6. **Apple Reminders** — не начат
 
 ### Ограничения платформ
-8. **Upwork Shadow DOM** — ссылки на вакансии недоступны через стандартные селекторы; нужно парсить через CDP ShadowRoot
-9. **Upwork proposals count** — общее число proposals скрыто (tooltip), видны только этапы воронки (interviewing, invites sent, unanswered invites)
+7. **Upwork Shadow DOM** — ссылки на вакансии недоступны через стандартные селекторы; нужно парсить через CDP ShadowRoot
+8. **Upwork proposals count** — общее число proposals скрыто (tooltip), видны только этапы воронки (interviewing, invites sent, unanswered invites)
 
 ### LLM интеграция
-10. **Фильтрация вакансий (filter.py)** — Python-фильтр без LLM (score-based), можно улучшить через LLM-анализ
-11. **Генерация cover letter (proposals.py)** — Prompt закодирован, LLM недоступен из Python напрямую
-12. **Анализ требований** — Работает через Hermes Agent, но не интегрирован в автоматический flow
+9. **Фильтрация вакансий (filter.py)** — Python-фильтр без LLM (score-based), можно улучшить через LLM-анализ
+10. **Генерация cover letter (proposals.py)** — Prompt закодирован, LLM недоступен из Python напрямую
+11. **Анализ требований** — Работает через Hermes Agent, но не интегрирован в автоматический flow
 
 ### Проверка текстов
-13. **write-like-human** — ОБЯЗАТЕЛЬНЫЙ шаг для cover letters, ответов, email
+12. **write-like-human** — ОБЯЗАТЕЛЬНЫЙ шаг для cover letters, ответов, email
     - Убирает AI-паттерны, inflated language, шаблонные фразы
     - Интегрирован в workflow: генерация → проверка → отправка
 
 ### План перехода на LM Studio
-14. **Qwen3.6-35B-A3B** — сложные задачи (анализ, cover letters) — скачивается
-15. **Bonsai 27B** — простые задачи (классификация) — скачивается
-16. **LM Studio API** (http://127.0.0.1:1234/v1) — единая точка доступа к моделям
+13. **Qwen3.6-35B-A3B** — сложные задачи (анализ, cover letters) — скачивается
+14. **Bonsai 27B** — простые задачи (классификация) — скачивается
+15. **LM Studio API** (http://127.0.0.1:1234/v1) — единая точка доступа к моделям
 
 ### Дополнительные источники (из Career_Agent)
-17. **RemoteOK** — ✅ API feed работает (https://remoteok.com/api)
-18. **We Work Remotely** — ✅ RSS feed работает (https://weworkremotely.com/remote-jobs.rss)
-19. ~~**Remote.com**~~ — ❌ исключён (HTTP 451)
+16. **RemoteOK** — ✅ API feed работает (https://remoteok.com/api)
+17. **We Work Remotely** — ✅ RSS feed работает (https://weworkremotely.com/remote-jobs.rss)
+18. ~~**Remote.com**~~ — ❌ исключён (HTTP 451)
 
 ---
 
@@ -152,12 +160,11 @@
   - Статус: Рабочий прототип, полный цикл оценки вакансий работает
 
 ### Следующие шаги по приоритету:
-1. Дедупликация (`dead_urls.json`)
-2. Вынести промпты в файлы
-3. Cron 30 min
-4. End-to-end тест
-5. Telegram-бот
-6. Apple Reminders
+1. Вынести промпты в файлы
+2. Cron 30 min
+3. End-to-end тест
+4. Telegram-бот
+5. Apple Reminders
 
 ## 📁 Структура проекта (Monorepo)
 
@@ -169,6 +176,8 @@ CareerPilot/
 ├── packages/
 │   ├── shared-browser/         ← общий CDP-клиент (Opera)
 │   │   └── src/shared_browser/
+│   ├── dedup/                  ← дедупликация URL (dead_urls.json)
+│   │   └── src/dedup/
 │   ├── upwork-mcp/             ← upwork MCP-сервер (:8931)
 │   │   └── src/upwork_mcp/
 │   │       ├── server.py

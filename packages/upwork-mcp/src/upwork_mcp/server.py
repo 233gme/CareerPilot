@@ -44,6 +44,7 @@ from .tools.contracts import (
     get_contract_details,
     get_work_diary,
 )
+from dedup import DedupStore
 
 # Initialize FastMCP server
 mcp = FastMCP(
@@ -68,10 +69,13 @@ async def upwork_search_jobs(
     ] = None,
     job_type: Annotated[str | None, Field(description="Job type: hourly or fixed")] = None,
     limit: Annotated[int, Field(description="Maximum number of results", ge=1, le=50)] = 20,
+    dedup: Annotated[bool, Field(description="Skip URLs already seen (dead_urls.json) and mark results as seen")] = True,
 ) -> list[dict]:
     """Search for jobs on Upwork matching the specified criteria.
 
     Returns a list of job summaries with title, budget, client info, and URL.
+    With dedup=True (default), already-seen URLs are filtered out and all
+    found URLs are recorded in dead_urls.json.
     """
     params = JobSearchParams(
         query=query,
@@ -82,7 +86,14 @@ async def upwork_search_jobs(
         job_type=job_type,
         limit=limit,
     )
-    return await search_jobs(params)
+    jobs = await search_jobs(params)
+    if dedup:
+        store = DedupStore()
+        new_jobs = store.filter_new(jobs)
+        store.mark_seen([j.get("url", "") for j in jobs if j.get("url")])
+        store.save()
+        return new_jobs
+    return jobs
 
 
 @mcp.tool()
