@@ -149,10 +149,18 @@
 - Исправлен deprecated `tool.uv.dev-dependencies` → `[dependency-groups] dev` в linkedin-mcp и shared-browser.
 - В корневой pyproject добавлена dev-группа (pytest, pytest-asyncio, bs4, lxml) — `uv sync && uv run pytest` работает из корня.
 - Устаревший тест test_tools.py приведён в соответствие с моделью (limit default 10, поле job_type вместо budget_min).
-- Тесты: 8 passed; 2 failed + 3 error — только окружение (Opera CDP :9222 и LLM :18434 не запущены).
+- Тесты: 8 passed на момент аудита; после добавления пакета `dedup` — 13 passed (остальные падения — только окружение: Opera CDP :9222 и LLM :18434 не запущены).
 - `packages/upwork-mcp/~` (910 MB, Chrome-профиль из-нераскрытого `~`) — удалён 2026-12-09; рабочий профиль `~/.upwork-mcp/chrome-profile` (214 MB) не затронут.
-- Git: инициализирован, remote `https://github.com/233gme/CareerPilot.git`, первый коммит `b316ec1` запушен в `main` (51 файл). Встроенный `.git` upwork-mcp (клон vanooo/upwork-mcp) слит в monorepo.
+- Git: remote `https://github.com/233gme/CareerPilot.git`, ветка одна — `main`. История переписана в один orphan-коммит `9e5fc2d` «Initial commit: CareerPilot monorepo» (IDEA.md исключён из git и добавлен в .gitignore). Текущий HEAD — `88a5cdb` (пакет dedup).
 - Obsidian: папка `Agent/HR_Agent` → `Agent/CareerPilot`; ссылки обновлены в IDEA.md, SKILLS.md, Career_Agent/STATUS.md, Profile/profile.md.
+
+### Дедупликация (2026-12-09)
+- Реализован пакет `packages/dedup` — `DedupStore`: фильтрация seen-URL и запись в `Config/dead_urls.json` (Obsidian).
+- Нормализация URL (отбрасываются `?trk=...` и `#fragment`), атомарная запись, лимит 5000 URL, путь через `CAREERPILOT_CONFIG_DIR`.
+- Интегрирован в `upwork_search_jobs` (параметр `dedup`, по умолчанию true) и LinkedIn `/jobs/search` + `/jobs/search-direct` (поле `dedup` в `SearchRequest`).
+- Попутно: fastapi/uvicorn объявлены в зависимостях linkedin-mcp (ранее стояли вручную в venv).
+- Тесты: 5 unit-тестов пакета + смоук-тест (повторный проход → 0 новых); итог прогона — 13 passed.
+- Коммит `88a5cdb` запушен в `main`. Этап 9 плана IDEA.md закрыт.
 
 ### Связанные проекты
 - **Career_Agent** — отдельный проект для career-ops интеграции
