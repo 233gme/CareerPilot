@@ -11,7 +11,6 @@ from typing import Any
 # Add src to path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "src"))
 
-from linkedin_mcp.tools.filter import default_filter, LinkedInFilterResult
 from linkedin_mcp.tools.jobs import (
     JobSearchParams,
     JobDetailsParams,
@@ -20,6 +19,7 @@ from linkedin_mcp.tools.jobs import (
     get_job_details,
 )
 from dedup import DedupStore
+from filtering import filter_job
 
 
 app = FastAPI(title="LinkedIn MCP Server", version="0.1.0")
@@ -149,20 +149,14 @@ async def api_get_job_details(req: JobDetailsParams):
 
 @app.post("/jobs/filter")
 async def api_filter_jobs(req: FilterRequest):
-    """Filter a job using 5-Point Check."""
+    """Filter a job: hard filters (Config/Filters/LINKEDIN.md) → Match via Bonsai.
+
+    Statuses: pass / skip / pending. Pending is not a positive result —
+    re-process via `python -m filtering.cli retry` once data/model available.
+    """
     try:
-        result = default_filter.filter(req.job)
-        return {
-            "success": True,
-            "data": {
-                "url": result.url,
-                "score": result.score,
-                "passed": result.passed,
-                "checks": result.checks.model_dump(),
-                "skip_reason": result.skip_reason,
-                "hook_text": result.hook_text,
-            }
-        }
+        decision = filter_job(req.job, source="linkedin")
+        return {"success": True, "data": decision.to_dict()}
     except Exception as e:
         return {"success": False, "error": str(e)}
 

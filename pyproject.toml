@@ -9,6 +9,7 @@ dependencies = [
     "linkedin-mcp",
     "dedup",
     "lmstudio",
+    "filtering",
 ]
 
 [dependency-groups]
@@ -26,6 +27,7 @@ members = [
     "packages/linkedin-mcp",
     "packages/dedup",
     "packages/lmstudio",
+    "packages/filtering",
 ]
 
 [tool.uv.sources]
@@ -34,6 +36,7 @@ upwork-mcp = { workspace = true }
 linkedin-mcp = { workspace = true }
 dedup = { workspace = true }
 lmstudio = { workspace = true }
+filtering = { workspace = true }
 
 [tool.ruff]
 line-length = 120
@@ -45,4 +48,5 @@ testpaths = [
     "packages/linkedin-mcp/tests",
     "packages/dedup/tests",
     "packages/lmstudio/tests",
+    "packages/filtering/tests",
 ]

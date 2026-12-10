@@ -45,6 +45,7 @@ from .tools.contracts import (
     get_work_diary,
 )
 from dedup import DedupStore
+from filtering import filter_job, PendingStore
 
 # Initialize FastMCP server
 mcp = FastMCP(
@@ -97,6 +98,19 @@ async def upwork_search_jobs(
 
 
 @mcp.tool()
+async def upwork_filter_jobs(job: dict) -> dict:
+    """Filter one Upwork job: hard filters (Config/Filters/UPWORK.md, 7 criteria)
+    then Match via Bonsai (LM Studio). Statuses: pass / skip / pending.
+    Pending is not a positive result — re-process via `python -m filtering.cli retry`.
+    """
+    decision = filter_job(job, source="upwork")
+    if decision.status.value == "pending":
+        store = PendingStore()
+        store.add(job, "upwork", decision.stage, decision.reasons)
+    return decision.to_dict()
+
+
+@mcp.tool()
 async def upwork_get_job_details(
     job_url: Annotated[str, Field(description="Full Upwork job URL or job ID")]
 ) -> dict:
@@ -136,26 +150,40 @@ async def upwork_list_job_links(
 async def remote_ok_fetch(
     limit: Annotated[int, Field(description="Maximum number of jobs", ge=1, le=100)] = 50,
     tags: Annotated[list[str] | None, Field(description="Filter by tags (e.g., ['react', 'typescript'])")] = None,
+    filter_jobs: Annotated[bool, Field(description="Apply hard filters + Match (Config/Filters/REMOTEOK.md)")] = False,
 ) -> list[dict]:
     """Fetch jobs from RemoteOK public API.
     
     Returns jobs with title, company, url, salary, location.
     No browser needed — direct API call.
+    With filter_jobs=True returns filtering decisions (pass/skip/pending)
+    instead of raw jobs.
     """
-    return await fetch_remoteok(limit, tags)
+    jobs = await fetch_remoteok(limit, tags)
+    if filter_jobs:
+        from .remote_boards import filter_fetched_jobs
+        return filter_fetched_jobs(jobs, "remoteok")
+    return jobs
 
 
 @mcp.tool()
 async def weworkremotely_fetch(
     limit: Annotated[int, Field(description="Maximum number of jobs", ge=1, le=100)] = 50,
     category: Annotated[str | None, Field(description="Filter by category (e.g., 'programming')")] = None,
+    filter_jobs: Annotated[bool, Field(description="Apply hard filters + Match (Config/Filters/WE_WORK_REMOTELY.md)")] = False,
 ) -> list[dict]:
     """Fetch jobs from We Work Remotely RSS feed.
     
     Returns jobs with title, company, url, location.
     No browser needed — direct RSS parse.
+    With filter_jobs=True returns filtering decisions (pass/skip/pending)
+    instead of raw jobs.
     """
-    return await fetch_weworkremotely(limit, category)
+    jobs = await fetch_weworkremotely(limit, category)
+    if filter_jobs:
+        from .remote_boards import filter_fetched_jobs
+        return filter_fetched_jobs(jobs, "weworkremotely")
+    return jobs
 
 
 @mcp.tool()

@@ -181,31 +181,41 @@ applicants = await browser.extract_text("li.description__job-criteria-item")
 
 ---
 
-## 4. Фильтрация (5-Point Check)
+## 4. Фильтрация (пакет `filtering`, с 2026-12-10)
 
-### Формула
-```python
-score = 0
-if payment_verified: score += 1
-if has_hire_history: score += 1
-if hourly_min >= 24.50: score += 1
-if posted_hours < 2: score += 1
-if proposals_count < 20: score += 1
-
-# Geo-блок (instant skip)
-if country in ("IN", "PK", "SY"): return False
-
-# Вердикт
-if score >= 3: "suitable"
-elif score >= 2: "relevant"
-else: "rejected"
+### Алгоритм (общий для всех источников)
+```
+job + source
+  → Hard Filters: правила из Obsidian Config/Filters/<SOURCE>.md (runtime-парсинг)
+      Failed → Skip · Unknown → Pending · всё Passed → ↓
+  → Match: веса/порог из Config/MATCH_FILTER.md, Bonsai через LM Studio (:1234)
+      недоступен/битый ответ → Pending "Match unknown"
+      blocker → Skip · Match ≤ 69% → Skip · иначе → Pass
 ```
 
-### Hook-детекция
+### Правила
+- **MD — единственный источник истины.** Пороги/гео/дни меняются в Obsidian-файлах и подхватываются без правок кода (кэш по mtime). В Python нет дублей значений.
+- Missing-данные → **Unknown**, никогда Passed. Ошибка/отсутствие MD → Pending, не Pass.
+- Pending — не положительный результат; в список прошедших не попадает.
+- Старый 5-Point Check удалён; не восстанавливать.
+
+### Использование
 ```python
-HOOK_KEYWORDS = ["MVP", "build from scratch", "urgent", "long-term", "partner"]
-# Если текст содержит хотя бы один → +bonus к match%
+from filtering import filter_job
+decision = filter_job(job_dict, source="upwork")  # upwork|linkedin|remoteok|weworkremotely
+decision.status  # pass / skip / pending
+decision.to_dict()
 ```
+- MCP: тулза `upwork_filter_jobs` (upwork-mcp), POST `/jobs/filter` (linkedin-mcp), параметр `filter_jobs=True` у `remote_ok_fetch`/`weworkremotely_fetch`.
+
+### Обработка Pending (Hermes Agent)
+1. `uv run python -m filtering.cli retry` — повторить очередь `Config/pending.json`.
+2. Остался Pending из-за нехватки данных вакансии → догрузить детали (MCP `get_job_details` / `/jobs/details`) и пересчитать.
+3. Остался Pending из-за Match unknown → убедиться, что Bonsai загружена в LM Studio, повторить.
+4. Pass → дневной отчёт; Skip → отчёт/dead_urls; Pending остаётся в очереди.
+
+### Тесты
+`uv run pytest packages/filtering/tests -q` — 52 теста: парсинг MD (включая дефектные файлы), границ ($14.50, proposals 20/21, 3 дня, 69%/70%), Unknown-ветки, Match-валидация, pending-очередь.
 
 ---
 
@@ -288,6 +298,7 @@ response = requests.post(
 │       └── vacancy.md          ← шаблон вакансии
 ├── Config/
 │   ├── settings.md             ← query-паттерны, правила
+│   ├── filters.md              ← фильтры по источникам (статус + план)
 │   ├── dead_urls.json          ← дедупликация
 │   └── _index.md               ← навигация
 └── _archive/                   ← старые версии

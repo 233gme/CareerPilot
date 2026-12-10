@@ -10,10 +10,12 @@ dependencies = [
     "fastapi>=0.110.0",
     "uvicorn>=0.27.0",
     "dedup",
+    "filtering",
 ]
 
 [tool.uv.sources]
 dedup = { workspace = true }
+filtering = { workspace = true }
 
 [dependency-groups]
 dev = [
