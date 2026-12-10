@@ -39,11 +39,10 @@ REMOTEOK_MD = """# RemoteOK — Hard Filters
 
 A job must pass **all three** filters. If any filter fails, skip the job.
 
-| # | Criterion | Pass | Skip |
-|---|---|---|---|
-| 1 | Verified | The job listing displays the `VERIFIED` badge | The `VERIFIED` badge is absent |
-| 2 | Location | `Worldwide` | Any other location |
-| 3 | Posted Date | Posted within the last 3 days | Posted more than 3 days ago |
+| #   | Criterion   | Pass                          | Skip                        |
+| --- | ----------- | ----------------------------- | --------------------------- |
+| 1   | Location    | `Worldwide`                   | Any other location          |
+| 2   | Posted Date | Posted within the last 3 days | Posted more than 3 days ago |
 """
 
 WWR_MD = """# We Work Remotely — Hard Filters

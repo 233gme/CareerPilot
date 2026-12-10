@@ -1,6 +1,8 @@
 """RemoteOK hard-filter rules parsed from Config/Filters/REMOTEOK.md.
 
-Expected criteria: Verified, Location, Posted Date.
+Expected criteria: Location, Posted Date.
+(VERIFIED badge criterion removed by user 2026-12-10 — the RemoteOK API
+does not expose it anyway.)
 """
 
 from __future__ import annotations
@@ -11,7 +13,6 @@ from pathlib import Path
 from .base import RulesError, backtick_value, criteria_map, day_count
 
 EXPECTED = {
-    "verified",
     "location",
     "posted date",
 }
