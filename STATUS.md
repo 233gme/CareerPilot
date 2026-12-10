@@ -124,37 +124,36 @@
 ## ❌ Не сделано
 
 ### Критические
-1. **Промпты cover letter не вынесены в файлы** — генерация ведёт Hermes Agent + Qwen3.6; промпты живут в workflow агента, а не в коде. Уточнить целевое хранение (например, Obsidian `Config/prompts/`) перед выполнением
-2. **End-to-end тест** — полный цикл: поиск → фильтрация → черновик → лог — не протестирован
+1. **End-to-end тест** — полный цикл: поиск → фильтрация → черновик → лог — не протестирован
 
 ### Архитектурные
-3. **Циклический запуск** — нет cron 30 min, только ручные прогоны
-4. **Telegram-бот** — бот подключён (глобальный Hermes gateway, `@no_stig_hermes_bot`), но отправка уведомлений не настроена (см. «Telegram-бот» в Current Point)
-5. **Уведомления через Telegram-бот** (вместо Apple Reminders — решение пользователя 2026-12-10): настройки отправки результатов фильтрации/cron/Pending
+2. **Циклический запуск** — нет cron 30 min, только ручные прогоны
+3. **Telegram-бот** — бот подключён (глобальный Hermes gateway, `@no_stig_hermes_bot`), но отправка уведомлений не настроена (см. «Telegram-бот» в Current Point)
+4. **Уведомления через Telegram-бот** (вместо Apple Reminders — решение пользователя 2026-12-10): настройки отправки результатов фильтрации/cron/Pending
 
 ### Ограничения платформ
-6. **Upwork Shadow DOM** — ссылки на вакансии недоступны через стандартные селекторы; нужно парсить через CDP ShadowRoot
-7. **Upwork proposals count** — общее число proposals скрыто (tooltip), видны только этапы воронки (interviewing, invites sent, unanswered invites)
+5. **Upwork Shadow DOM** — ссылки на вакансии недоступны через стандартные селекторы; нужно парсить через CDP ShadowRoot
+6. **Upwork proposals count** — общее число proposals скрыто (tooltip), видны только этапы воронки (interviewing, invites sent, unanswered invites)
 
 ### LLM интеграция
-8. **Match через Bonsai** — реализован в пакете `filtering`; латентность 15–75 с на вакансию, при недоступности LM Studio → Pending ⚠️
-9. **Генерация cover letter** — выполняет Hermes Agent + Qwen3.6 (в коде не закодирована); proposals.py получает готовый текст параметром и только отправляет
-10. **Анализ требований** — Работает через Hermes Agent, но не интегрирован в автоматический flow
+7. **Match через Bonsai** — реализован в пакете `filtering`; латентность 15–75 с на вакансию, при недоступности LM Studio → Pending ⚠️
+8. **Генерация cover letter** — выполняет Hermes Agent + Qwen3.6 (в коде не закодирована); proposals.py получает готовый текст параметром и только отправляет
+9. **Анализ требований** — Работает через Hermes Agent, но не интегрирован в автоматический flow
 
 ### Проверка текстов
-11. **write-like-human** — ОБЯЗАТЕЛЬНЫЙ шаг для cover letters, ответов, email
+10. **write-like-human** — ОБЯЗАТЕЛЬНЫЙ шаг для cover letters, ответов, email
     - Убирает AI-паттерны, inflated language, шаблонные фразы
     - Интегрирован в workflow: генерация → проверка → отправка
 
 ### План перехода на LM Studio
-12. **Bonsai 27B** (`prism-ml/bonsai-27b`) — загружена в LM Studio; клиент `lmstudio` ✅; интеграция Match в `filtering` ✅; proposals.py — впереди
-13. **Qwen3.6-35B-A3B** — остаётся в Hermes Agent (рабочий режим), cover letters готовит Hermes, не Python
-14. ~~**Проверка памяти** — одновременная работа моделей на M4 Pro 48 GB~~ — ✅ **пройдена успешно, всё работает** (подтверждено пользователем, 2026-12-10)
+11. **Bonsai 27B** (`prism-ml/bonsai-27b`) — загружена в LM Studio; клиент `lmstudio` ✅; интеграция Match в `filtering` ✅; proposals.py — впереди
+12. **Qwen3.6-35B-A3B** — остаётся в Hermes Agent (рабочий режим), cover letters готовит Hermes, не Python
+13. ~~**Проверка памяти** — одновременная работа моделей на M4 Pro 48 GB~~ — ✅ **пройдена успешно, всё работает** (подтверждено пользователем, 2026-12-10)
 
 ### Дополнительные источники (из Career_Agent)
-15. **RemoteOK** — ✅ API feed работает (https://remoteok.com/api)
-16. **We Work Remotely** — ✅ RSS feed работает (https://weworkremotely.com/remote-jobs.rss)
-17. ~~**Remote.com**~~ — ❌ исключён (HTTP 451)
+14. **RemoteOK** — ✅ API feed работает (https://remoteok.com/api)
+15. **We Work Remotely** — ✅ RSS feed работает (https://weworkremotely.com/remote-jobs.rss)
+16. ~~**Remote.com**~~ — ❌ исключён (HTTP 451)
 
 ---
 
@@ -188,6 +187,13 @@
 - Миграция: `upwork-mcp/tools/filter.py`, `upwork-mcp/tests/test_filter.py`, `linkedin-mcp/tools/filter.py` удалены; linkedin `/jobs/filter` переведён на engine (попутно исправлен AttributeError `default_filter.filter`).
 - Интеграция: тулза `upwork_filter_jobs`, параметр `filter_jobs` у `remote_ok_fetch`/`weworkremotely_fetch`, хелпер `filter_fetched_jobs` в remote_boards.
 - Тесты: 52 passed (границы + Unknown + rules errors + Match-валидация); полный прогон репо — 77 passed; смоук на реальных MD из Obsidian ✅.
+
+### Cover letter workflow (2026-12-10)
+- Канон инструкций — `Config/prompts/sys_prompt.md` + `user_prompt.md` (созданы пользователем; содержимое агентом не изменяется).
+- Workflow подключён через проектный SKILLS.md §9 (решение пользователя): Pass → чтение промптов → профиль + одно resume → заполнение плейсхолдеров {{...}} агентом (без Python-рендерера) → письмо → обязательный write-like-human → черновик пользователю; отправку выполняет человек.
+- Hook-политика: авто-поиск hook не возвращается, hook необязателен, персонализация только из подтверждённых материалов.
+- Для будущих cron-задач: явная инструкция читать промпты в тексте задачи (автоскиллы не гарантированы).
+- Открытый вопрос: пороги в `Config/settings.md` (≥70/50-69/<50) устарели относительно бинарной Pass/Skip — файл пользовательский, ждёт его решения.
 
 ### Telegram-бот (2026-12-09)
 - Бот `@no_stig_hermes_bot` подключён как глобальный gateway Hermes (профиль `default`, polling mode); токен в `~/.hermes/.env` (`TELEGRAM_BOT_TOKEN`).
