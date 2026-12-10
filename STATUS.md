@@ -140,7 +140,7 @@
 ### План перехода на LM Studio
 12. **Bonsai 27B** (`prism-ml/bonsai-27b`) — загружена в LM Studio; клиент `lmstudio` ✅; интеграция Match в `filtering` ✅; proposals.py — впереди
 13. **Qwen3.6-35B-A3B** — остаётся в Hermes Agent (рабочий режим), cover letters готовит Hermes, не Python
-14. **Проверка памяти** — одновременная работа моделей на M4 Pro 48 GB — не тестировалась
+14. ~~**Проверка памяти** — одновременная работа моделей на M4 Pro 48 GB~~ — решено (подтверждено пользователем, 2026-12-10)
 
 ### Дополнительные источники (из Career_Agent)
 15. **RemoteOK** — ✅ API feed работает (https://remoteok.com/api)
