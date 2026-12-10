@@ -1,7 +1,7 @@
-"""RemoteOK hard filters — rules from Config/Filters/REMOTEOK.md (3 criteria).
+"""RemoteOK hard filters — rules from Config/Filters/REMOTEOK.md (2 criteria).
 
-Note: the RemoteOK JSON API does not expose the VERIFIED badge — jobs fetched
-via API will typically get Unknown → Pending (never a false Pass).
+VERIFIED badge criterion removed (user decision 2026-12-10; the API doesn't
+expose the badge anyway).
 """
 
 from __future__ import annotations
@@ -16,16 +16,7 @@ class RemoteOKHardFilter(HardFilter):
     def check(self, job: dict, rules) -> list[CheckResult]:
         results: list[CheckResult] = []
 
-        # 1. Verified badge
-        verified = job.get("verified")
-        if verified is None:
-            results.append(unknown("verified", "VERIFIED badge data not available"))
-        elif verified:
-            results.append(passed("verified"))
-        else:
-            results.append(failed("verified", "no VERIFIED badge"))
-
-        # 2. Location
+        # 1. Location
         location = job.get("location")
         if not location:
             results.append(unknown("location", "job location missing"))
@@ -34,7 +25,7 @@ class RemoteOKHardFilter(HardFilter):
         else:
             results.append(failed("location", f"'{location}' != '{rules.location}'"))
 
-        # 3. Posted Date
+        # 2. Posted Date
         days = parse_relative_days(job.get("date") or job.get("time"))
         if days is None:
             results.append(unknown("posted_date", f"unparseable date: {job.get('date')!r}"))

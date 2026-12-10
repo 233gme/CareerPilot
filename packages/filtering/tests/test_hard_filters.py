@@ -110,23 +110,28 @@ def test_linkedin_missing_data_unknown():
 
 # --- RemoteOK / WWR ----------------------------------------------------------
 
-def test_remoteok_missing_verified_is_unknown():
+def test_remoteok_passes_without_verified_field():
+    # VERIFIED criterion removed (user decision 2026-12-10) — job without it passes
     job = {"url": "x", "location": "Worldwide", "date": "1 day ago"}
     checks = statuses(RemoteOKHardFilter().check(job, REMOTEOK_RULES))
-    assert checks["verified"] == CheckStatus.UNKNOWN  # API doesn't expose the badge
-    assert checks["location"] == CheckStatus.PASSED
+    assert all(v == CheckStatus.PASSED for v in checks.values())
 
 
 def test_remoteok_all_pass():
-    job = {"url": "x", "verified": True, "location": "Worldwide", "date": "2 days ago"}
+    job = {"url": "x", "location": "Worldwide", "date": "2 days ago"}
     checks = statuses(RemoteOKHardFilter().check(job, REMOTEOK_RULES))
     assert all(v == CheckStatus.PASSED for v in checks.values())
 
 
 def test_remoteok_posted_boundary():
-    job = {"url": "x", "verified": True, "location": "Worldwide", "date": "4 days ago"}
+    job = {"url": "x", "location": "Worldwide", "date": "4 days ago"}
     checks = statuses(RemoteOKHardFilter().check(job, REMOTEOK_RULES))
     assert checks["posted_date"] == CheckStatus.FAILED  # > 3 days
+
+
+def test_remoteok_missing_location_unknown():
+    checks = statuses(RemoteOKHardFilter().check({"url": "x", "date": "1 day ago"}, REMOTEOK_RULES))
+    assert checks["location"] == CheckStatus.UNKNOWN
 
 
 def test_wwr_location_and_freshness():
