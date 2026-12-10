@@ -298,7 +298,9 @@ response = requests.post(
 │       ├── daily.md            ← устарел (формат прогона теперь в коде reporting)
 │       └── vacancy.md          ← шаблон вакансии
 ├── Config/
-│   ├── settings.md             ← query-паттерны, правила
+│   ├── settings.md             ← только общие настройки поиска
+│   ├── Filters/                ← платформенные MD: все Hard Filters (канон)
+│   ├── MATCH_FILTER.md         ← Match, пороги Pass/Skip, блокеры (канон)
 │   ├── filters.md              ← фильтры по источникам (статус + план)
 │   ├── dead_urls.json          ← дедупликация
 │   └── _index.md               ← навигация
@@ -399,7 +401,7 @@ uv pip install -e .
 2. Добавить в `shared-browser/` поддержку нового браузера (если нужно)
 3. Обновить `IDEA.md` — добавить источник в архитектуру
 4. Обновить `SKILLS.md` — добавить селекторы и URL-паттерны
-5. Добавить фильтр в правила (settings.md)
+5. Добавить Hard Filters в `Config/Filters/<source>.md` (платформенный MD-файл — канон правил)
 
 ---
 
