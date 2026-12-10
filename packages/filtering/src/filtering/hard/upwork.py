@@ -1,0 +1,97 @@
+"""Upwork hard filters — rules from Config/Filters/UPWORK.md (7 criteria).
+
+Field mapping (the only Upwork knowledge kept in Python):
+  payment verified  → client.payment_verified (bool)
+  hire history      → client.hire_history (bool or count)
+  budget hourly     → budget == "Fixed" or fixed_amount → always passed;
+                      else hourly_range.min vs rules.hourly_min
+  geo block         → client.location vs rules.geo_blocked
+  proposals         → job.proposals vs [rules.proposals_min, rules.proposals_max]
+  duration          → job.duration; missing → passed (per MD);
+                      "less than …" → failed; week/month keyword → passed
+No freshness criterion: UPWORK.md does not define one (confirmed by user).
+"""
+
+from __future__ import annotations
+
+import re
+
+from ..models import CheckResult
+from .base import HardFilter, failed, passed, unknown
+
+
+class UpworkHardFilter(HardFilter):
+    source = "upwork"
+
+    def check(self, job: dict, rules) -> list[CheckResult]:
+        results: list[CheckResult] = []
+        client = job.get("client") or {}
+
+        # 1. Payment Verified
+        payment = client.get("payment_verified")
+        if payment is None:
+            results.append(unknown("payment_verified", "client.payment_verified missing"))
+        elif payment:
+            results.append(passed("payment_verified"))
+        else:
+            results.append(failed("payment_verified", "payment not verified"))
+
+        # 2. Hire History
+        hire = client.get("hire_history")
+        if hire is None:
+            results.append(unknown("hire_history", "client.hire_history missing"))
+        elif hire is True or (isinstance(hire, (int, float)) and hire > 0):
+            results.append(passed("hire_history"))
+        else:
+            results.append(failed("hire_history", "zero previous hires"))
+
+        # 3/4. Budget — Hourly / Fixed Price
+        budget = str(job.get("budget") or "").lower()
+        if budget == "fixed" or job.get("fixed_amount") is not None:
+            results.append(passed("budget", "fixed-price: amount never skipped"))
+        else:
+            hourly_range = job.get("hourly_range") or {}
+            min_rate = hourly_range.get("min")
+            if min_rate is None:
+                results.append(unknown("budget_hourly", "hourly_range.min missing"))
+            elif min_rate >= rules.hourly_min:
+                results.append(passed("budget_hourly", f"${min_rate} >= ${rules.hourly_min}"))
+            else:
+                results.append(
+                    failed("budget_hourly", f"${min_rate} < ${rules.hourly_min}")
+                )
+
+        # 5. Geo Block
+        location = client.get("location")
+        if not location:
+            results.append(unknown("geo", "client.location missing"))
+        elif str(location).upper() in rules.geo_blocked:
+            results.append(failed("geo", f"geo={location}"))
+        else:
+            results.append(passed("geo", f"geo={location}"))
+
+        # 6. Proposals (inclusive range)
+        proposals = job.get("proposals")
+        if proposals is None or not isinstance(proposals, int) or proposals < 0:
+            results.append(unknown("proposals", "job.proposals missing/invalid"))
+        elif rules.proposals_min <= proposals <= rules.proposals_max:
+            results.append(passed("proposals", f"{proposals} in [{rules.proposals_min}, {rules.proposals_max}]"))
+        else:
+            results.append(
+                failed("proposals", f"{proposals} outside [{rules.proposals_min}, {rules.proposals_max}]")
+            )
+
+        # 7. Duration (only when specified)
+        duration = job.get("duration")
+        if duration in (None, ""):
+            results.append(passed("duration", "not specified — does not cause skip"))
+        else:
+            text = str(duration).lower()
+            if "less than" in text:
+                results.append(failed("duration", f"duration '{duration}' < minimum"))
+            elif re.search(r"week|month", text):
+                results.append(passed("duration", f"duration '{duration}'"))
+            else:
+                results.append(unknown("duration", f"unrecognized duration: {duration}"))
+
+        return results

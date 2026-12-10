@@ -49,7 +49,7 @@
 - `search_jobs` — поиск вакансий (с поддержкой easy_apply, work_type, time_posted)
 - `search_jobs_paginated` — поиск с пагинацией
 - `get_job_details` — парсинг страницы деталей
-- `filter_jobs` — 5-Point Check
+- `filter_jobs` — многоуровневая фильтрация (пакет `filtering`: hard filters + Match)
 
 **Парсер:** `_parse_html` с fallback на SDUI (LinkedIn's новый UI)
 **CDP:** порт 9222 (Opera)
@@ -69,13 +69,14 @@
 **Провайдер:** llamacpp (внутри Hermes Agent)
 **Endpoint:** `http://127.0.0.1:18434/v1`
 
-### 6. Фильтр вакансий (5-Point Check)
-**Путь:** `packages/upwork-mcp/src/upwork_mcp/tools/filter.py`
-**Формула:** score = payment(1) + hire(1) + hourly_min(1) + fresh(1) + proposals(1)
-**Passed:** score >= 3
-**Geo-блок:** IN / PK / SY → instant skip
-**Bonus:** hook-детекция (MVP, build-from-scratch, urgent)
-**Тесты:** 7 mock-вакансий, все прошли ✅
+### 6. Многоуровневая фильтрация (пакет `filtering`)
+**Путь:** `packages/filtering/`
+- **Hard Filters:** правила платформ — единственный источник истины MD-файлы Obsidian `Config/Filters/*.md`; runtime-парсинг (кэш по mtime), в Python нет дублей порогов. Статусы: Passed / Failed / Unknown (нет данных ≠ passed).
+- **Match:** единый модуль для всех платформ; веса 40/30/15/10/5 и порог >69% парсятся из `Config/MATCH_FILTER.md`; Bonsai через LM Studio (:1234), Match% считает Python.
+- **Статусы:** Pass / Skip / Pending. Pending — не положительный результат; очередь `Config/pending.json`, повтор `python -m filtering.cli retry` (+ догрузка данных через Hermes Agent).
+- **Интеграция:** upwork-mcp тулза `upwork_filter_jobs` + параметр `filter_jobs` у remote-бордов; linkedin-mcp `/jobs/filter` (старый сломанный 5-Point заменён).
+- **Миграция:** старые 5-Point фильтры (upwork `tools/filter.py` + тест, linkedin `tools/filter.py`) удалены; 0 зависимостей от них.
+- Тесты: 52 unit/интеграционных ✅ (границы: $14.50, proposals 20/21, 3 дня, 69%/70%, blocker > Match); смоук на реальных MD из Obsidian ✅.
 
 ### 7. Сбор вакансий (live)
 - **LinkedIn:** 20 вакансий React/remote, 7 Suitable (85-90% match)
@@ -115,37 +116,36 @@
 
 ### Критические
 1. **Файлы промптов** — sys_prompt и user_prompt закодированы в коде (proposals.py), нет отдельных файлов
-2. **Калибровка фильтров** — пороги 5-Point Check могут требовать adjustment под реальные данные
-3. **End-to-end тест** — полный цикл: поиск → фильтр → черновик → лог — не протестирован
+2. **End-to-end тест** — полный цикл: поиск → фильтрация → черновик → лог — не протестирован
 
 ### Архитектурные
-4. **Циклический запуск** — нет cron 30 min, только ручные прогоны
-5. **Telegram-бот** — бот подключён (глобальный Hermes gateway, `@no_stig_hermes_bot`), но отправка уведомлений не настроена (см. «Telegram-бот» в Current Point)
-6. **Apple Reminders** — не начат
+3. **Циклический запуск** — нет cron 30 min, только ручные прогоны
+4. **Telegram-бот** — бот подключён (глобальный Hermes gateway, `@no_stig_hermes_bot`), но отправка уведомлений не настроена (см. «Telegram-бот» в Current Point)
+5. **Apple Reminders** — не начат
 
 ### Ограничения платформ
-7. **Upwork Shadow DOM** — ссылки на вакансии недоступны через стандартные селекторы; нужно парсить через CDP ShadowRoot
-8. **Upwork proposals count** — общее число proposals скрыто (tooltip), видны только этапы воронки (interviewing, invites sent, unanswered invites)
+6. **Upwork Shadow DOM** — ссылки на вакансии недоступны через стандартные селекторы; нужно парсить через CDP ShadowRoot
+7. **Upwork proposals count** — общее число proposals скрыто (tooltip), видны только этапы воронки (interviewing, invites sent, unanswered invites)
 
 ### LLM интеграция
-9. **Фильтрация вакансий (filter.py)** — Python-фильтр без LLM (score-based), можно улучшить через LLM-анализ
-10. **Генерация cover letter (proposals.py)** — Prompt закодирован, LLM недоступен из Python напрямую
-11. **Анализ требований** — Работает через Hermes Agent, но не интегрирован в автоматический flow
+8. **Match через Bonsai** — реализован в пакете `filtering`; латентность 15–75 с на вакансию, при недоступности LM Studio → Pending ⚠️
+9. **Генерация cover letter (proposals.py)** — Prompt закодирован, LLM недоступен из Python напрямую
+10. **Анализ требований** — Работает через Hermes Agent, но не интегрирован в автоматический flow
 
 ### Проверка текстов
-12. **write-like-human** — ОБЯЗАТЕЛЬНЫЙ шаг для cover letters, ответов, email
+11. **write-like-human** — ОБЯЗАТЕЛЬНЫЙ шаг для cover letters, ответов, email
     - Убирает AI-паттерны, inflated language, шаблонные фразы
     - Интегрирован в workflow: генерация → проверка → отправка
 
 ### План перехода на LM Studio
-13. **Bonsai 27B** (`prism-ml/bonsai-27b`) — загружена в LM Studio, клиент `lmstudio` готов ✅; интеграция в filter.py/proposals.py — впереди
-14. **Qwen3.6-35B-A3B** — остаётся в Hermes Agent (рабочий режим), cover letters готовит Hermes, не Python
-15. **Проверка памяти** — одновременная работа моделей на M4 Pro 48 GB — не тестировалась
+12. **Bonsai 27B** (`prism-ml/bonsai-27b`) — загружена в LM Studio; клиент `lmstudio` ✅; интеграция Match в `filtering` ✅; proposals.py — впереди
+13. **Qwen3.6-35B-A3B** — остаётся в Hermes Agent (рабочий режим), cover letters готовит Hermes, не Python
+14. **Проверка памяти** — одновременная работа моделей на M4 Pro 48 GB — не тестировалась
 
 ### Дополнительные источники (из Career_Agent)
-16. **RemoteOK** — ✅ API feed работает (https://remoteok.com/api)
-17. **We Work Remotely** — ✅ RSS feed работает (https://weworkremotely.com/remote-jobs.rss)
-18. ~~**Remote.com**~~ — ❌ исключён (HTTP 451)
+15. **RemoteOK** — ✅ API feed работает (https://remoteok.com/api)
+16. **We Work Remotely** — ✅ RSS feed работает (https://weworkremotely.com/remote-jobs.rss)
+17. ~~**Remote.com**~~ — ❌ исключён (HTTP 451)
 
 ---
 
@@ -170,6 +170,15 @@
 - Попутно: fastapi/uvicorn объявлены в зависимостях linkedin-mcp (ранее стояли вручную в venv).
 - Тесты: 5 unit-тестов пакета + смоук-тест (повторный проход → 0 новых); итог прогона — 13 passed.
 - Коммит `88a5cdb` запушен в `main`. Этап 9 плана IDEA.md закрыт.
+
+### Многоуровневая фильтрация (2026-12-10)
+- Реализован пакет `packages/filtering`: Hard Filters (runtime-парсинг MD-правил из Obsidian `Config/Filters/*.md`) + единый Match (веса/порог из `MATCH_FILTER.md`, Bonsai через LM Studio).
+- Решения пользователя: MD — единственный источник истины (не settings.md); парсинг MD в рантайме без дублей в Python; старые 5-Point фильтры удалены; при недоступности Bonsai — Pending (не Skip).
+- Upwork: 7 критериев UPWORK.md ($14.50/ч, geo IN/PK/SY/UA, proposals 0–20, duration ≥1 неделя, без свежести). WWR: канон WE_WORK_REMOTELY.md.
+- Статусы Pass/Skip/Pending; очередь Pending — `Config/pending.json`, повтор через `python -m filtering.cli retry`.
+- Миграция: `upwork-mcp/tools/filter.py`, `upwork-mcp/tests/test_filter.py`, `linkedin-mcp/tools/filter.py` удалены; linkedin `/jobs/filter` переведён на engine (попутно исправлен AttributeError `default_filter.filter`).
+- Интеграция: тулза `upwork_filter_jobs`, параметр `filter_jobs` у `remote_ok_fetch`/`weworkremotely_fetch`, хелпер `filter_fetched_jobs` в remote_boards.
+- Тесты: 52 passed (границы + Unknown + rules errors + Match-валидация); полный прогон репо — 77 passed; смоук на реальных MD из Obsidian ✅.
 
 ### Telegram-бот (2026-12-09)
 - Бот `@no_stig_hermes_bot` подключён как глобальный gateway Hermes (профиль `default`, polling mode); токен в `~/.hermes/.env` (`TELEGRAM_BOT_TOKEN`).
@@ -206,6 +215,8 @@ CareerPilot/
 │   │   └── src/dedup/
 │   ├── lmstudio/               ← клиент LM Studio API (Bonsai 27B)
 │   │   └── src/lmstudio/
+│   ├── filtering/              ← многоуровневая фильтрация (MD hard filters + Match)
+│   │   └── src/filtering/
 │   ├── upwork-mcp/             ← upwork MCP-сервер (:8931)
 │   │   └── src/upwork_mcp/
 │   │       ├── server.py

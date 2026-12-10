@@ -197,3 +197,23 @@ async def fetch_all_remote_boards(
             results[name] = [{'error': str(e)}]
     
     return results
+
+
+def filter_fetched_jobs(jobs: list[dict], source: str) -> list[dict]:
+    """Apply the multi-level filtering pipeline to fetched remote-board jobs.
+
+    source: 'remoteok' or 'weworkremotely' (rules from Config/Filters/*.md).
+    Returns a list of decision dicts (status: pass / skip / pending).
+    Pending entries are also recorded in Config/pending.json for retry.
+    """
+    from filtering import filter_job, PendingStore
+
+    decisions = []
+    for job in jobs:
+        if not isinstance(job, dict) or job.get("error"):
+            continue
+        decision = filter_job(job, source=source)
+        if decision.status.value == "pending":
+            PendingStore().add(job, source, decision.stage, decision.reasons)
+        decisions.append(decision.to_dict())
+    return decisions
