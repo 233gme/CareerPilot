@@ -102,6 +102,15 @@
 - Тесты: 13 unit-тестов (MockTransport) ✅
 - Схема интеграции: IDEA.md §6 (новая схема, отличается от старой: Python → Bonsai через LM Studio, cover letter — Hermes+Qwen3.6)
 
+### 10. Отчёты cron-прогонов (пакет `reporting`)
+**Путь:** `packages/reporting/`
+- Структура (решение пользователя 2026-12-10): `Jobs/YYYY-MM-DD/HH-MM.md` — папка на дату, файл на каждый прогон (имя = время **начала** прогона, местное); коллизия → суффикс `-2`
+- Содержимое: только **Pass**-вакансии, по источникам (LinkedIn 🔵 / Upwork 🟣 / RemoteOK 🌐 / WWR 📡), группа `✅ Match (70–100%)`, сортировка по Match% по убыванию
+- Skip/Pending в отчёт не попадают (dead_urls.json / pending.json)
+- API: `write_run_report(items, started_at)` + `ReportJob.from_decision()`; CLI `python -m reporting.cli write` для cron
+- Старый дневной формат `Jobs/YYYY-MM-DD.md` (append-only) упразднён; `Jobs/2026-12-08.md` удалён; шаблон `_templates/daily.md` устарел (канон формата — в коде)
+- Тесты: 11 unit-тестов ✅ + CLI-смоук ✅
+
 ---
 
 ## ⚠️ Ограничения
@@ -216,6 +225,8 @@ CareerPilot/
 │   │   └── src/lmstudio/
 │   ├── filtering/              ← многоуровневая фильтрация (MD hard filters + Match)
 │   │   └── src/filtering/
+│   ├── reporting/              ← отчёты cron-прогонов (Jobs/YYYY-MM-DD/HH-MM.md)
+│   │   └── src/reporting/
 │   ├── upwork-mcp/             ← upwork MCP-сервер (:8931)
 │   │   └── src/upwork_mcp/
 │   │       ├── server.py

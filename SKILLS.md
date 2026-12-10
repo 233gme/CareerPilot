@@ -292,9 +292,10 @@ response = requests.post(
 │       ├── frontend_ru.md
 │       └── frontend_en.md
 ├── Jobs/
-│   ├── YYYY-MM-DD.md           ← дневные сводки
+│   ├── YYYY-MM-DD/             ← папка на дату (с 2026-12-10)
+│   │   └── HH-MM.md            ← отчёт cron-прогона (время начала)
 │   └── _templates/
-│       ├── daily.md            ← шаблон дневного отчёта
+│       ├── daily.md            ← устарел (формат прогона теперь в коде reporting)
 │       └── vacancy.md          ← шаблон вакансии
 ├── Config/
 │   ├── settings.md             ← query-паттерны, правила
@@ -307,15 +308,23 @@ response = requests.post(
 ### Wikilinks в шаблонах
 ```markdown
 ## Related
-- [[../Profile/profile|Профиль]]
-- [[../Config/settings|Настройки]]
+- [[../../Profile/profile|Профиль]]   ← из Jobs/<date>/<time>.md — два уровня вверх
+- [[../../Config/settings|Настройки]]
 ```
 
-### Дневной отчёт
-- Файл: `Jobs/YYYY-MM-DD.md`
-- **Append only** — не перезаписывать
-- Группировка: LinkedIn, Upwork, RemoteOK, WWR
-- Шаблон: `Jobs/_templates/daily.md`
+### Отчёт cron-прогона (пакет `reporting`, с 2026-12-10)
+- Структура: `Jobs/YYYY-MM-DD/HH-MM.md`, где HH-MM — **время начала** прогона (местное). Каждый cron создаёт новый файл; коллизия (два прогона в минуту) → суффикс `-2`.
+- Содержимое: **только Pass-вакансии**, сгруппированные по источникам (LinkedIn 🔵 / Upwork 🟣 / RemoteOK 🌐 / WWR 📡), внутри — группа `### ✅ Match (70–100%)`, отсортирована по Match% по убыванию.
+- Skip/Pending в отчёт **не попадают** (dead_urls.json / Config/pending.json).
+- Запись:
+  ```python
+  from reporting import ReportJob, write_run_report
+  items = [ReportJob.from_decision(d.to_dict(), job) for d, job in zip(decisions, jobs)]
+  items = [i for i in items if i]           # только Pass
+  path = write_run_report(items, started_at)  # started_at = время начала прогона
+  ```
+- CLI для cron: `uv run python -m reporting.cli write --file decisions.json --started-at <ISO>` (JSON: список `{source, title, url, match_percent}` или `{"decision": ..., "job": ...}`).
+- Тесты: `uv run pytest packages/reporting/tests -q` (11 тестов).
 
 ### Миграция (2026-12-09)
 | Было | Стало |
