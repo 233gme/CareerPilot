@@ -21,9 +21,9 @@ live-прогоны — по скиллу `live-e2e-runs` (пре-флайт к�
 
 | # | Задача | Кто | Статус |
 |---|---|---|---|
-| 8 | Повторный пре-флайт всех 4 источников (контракт данных подтверждён) | код | ⬜ |
-| 9 | Полный E2E-прогон: Upwork + LinkedIn + RemoteOK + WWR → dedup → фильтры → Match → отчёт | код (фон) | ⬜ |
-| 10 | Ретрай pending-очереди (59 записей из прогона B) после #4/#7: `filtering.cli retry` | код | ⬜ |
+| 8 | Повторный пре-флайт всех 4 источников (контракт данных подтверждён) | код | ✅ LinkedIn/WWR/RemoteOK контракт ок; Upwork транзиторно soft-block (пустой листинг), CF-guard ловит детектируемые чалленджи |
+| 9 | Полный E2E-прогон: Upwork + LinkedIn + RemoteOK + WWR → dedup → фильтры → Match → отчёт | код (фон) | ✅ scripts/run_e2e.py; прогон 16-40: отчёт записан, статусы корректны (LI pending=format unknown, RO skip=US Only, WWR 0 new=dedup) |
+| 10 | Ретрай pending-очереди (59 записей из прогона B) после #4/#7: `filtering.cli retry` | код | ✅ retry выполнен; stale-записи (сохранены до D4, location пуст в самих записях) остаются pending — нужен ре-фетч; чистка очереди — решение пользователя |
 | 11 | Верификация Match/Bonsai на реальных Pass-вакансиях (в прогоне B — 0 вызовов) | код | ⬜ |
 
 ## Блок 3 — Автоматизация (план проекта)
@@ -54,3 +54,4 @@ live-прогоны — по скиллу `live-e2e-runs` (пре-флайт к�
 - 2026-12-12: #6 (D2b) — решение пользователя: отсутствующий work format → Unknown → Pending (правка linkedin.py + тест); правило employment type НЕ вводится. 73 passed.
 - 2026-12-12: #7 (D4) — в RSS WWR есть <region> («Anywhere in the World»): _parse_wwr берёт его в location (фолбэк — description); pubDate RFC822 добавлен в parse_relative_days; 6 тестов ✅; live-фид отдаёт region. Блок 1 закрыт полностью.
 - 2026-12-12: #12 (CF-guard) — правило пользователя: при Cloudflare-верификации (любая платформа) → Telegram-уведомление → 2 ретрая в пределах 5 мин → идти дальше. Пакет notify (env CAREERPILOT_TG_*), shared_browser.cloudflare.with_cloudflare_retry, обёртки на search/details/list_links (upwork), search/paginated/details (linkedin), fetch (remoteok/wwr). 8 тестов guard + 3 notify. Правило в SKILLS.md §10.
+- 2026-12-13: #8/#9/#10 (Блок 2) — пре-флайт подтвердил контракты LinkedIn/WWR/RemoteOK; Upwork транзиторно пуст (soft-block/CF). scripts/run_e2e.py создан и прогнан end-to-end (отчёт Jobs/2026-12-13/16-40.md, 0 pass; статусы корректны; dedup отсёк повторные WWR). filtering.cli retry прогнан: 59 stale-записей (до D4) остаются pending — ре-фетч не выполнен из них, чистка на решение пользователя. RU-заголовки CF добавлены в CLOUDFLARE_TITLES (коммит ранее).
