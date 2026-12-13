@@ -43,8 +43,10 @@ class JobSummary(BaseModel):
     url: str
     company: str
     location: str
+    country: str | None = None
     posted: str | None = None
     posted_datetime: str | None = None
+    time: str | None = None  # relative text ('2 days ago') — filter contract
     seniority: str | None = None
     employment_type: str | None = None
     skills: list[str] = []
@@ -182,15 +184,24 @@ async def _parse_search_page(page, limit: int) -> list[JobSummary]:
 def _parse_html(html: str, limit: int) -> list[JobSummary]:
     """Parse job listings from LinkedIn HTML response.
 
-    Handles both legacy CSS classes and SDUI (hashed classes).
+    D1 fix (2026-12-12): guest-API cards are `div.base-search-card` inside
+    `li > div.base-card`; the job link is `a.base-card__full-link` (a SIBLING
+    of the info block, and the href uses /jobs/view/<slug>-<id>, not a bare
+    id). Title h3.base-search-card__title, company h4 subtitle, location
+    span.job-search-card__location, date time.job-search-card__listdate.
+    Legacy/SDUI fallbacks kept for older markup.
     """
     from bs4 import BeautifulSoup
 
     jobs = []
     soup = BeautifulSoup(html, "lxml")
 
-    # Legacy selector: cards from search results
-    cards = soup.select("div.base-search-card__info")
+    # Primary selector: guest-API job cards
+    cards = soup.select("div.base-search-card")
+
+    if not cards:
+        # Legacy selector: cards from search results
+        cards = soup.select("div.base-search-card__info")
 
     if not cards:
         # SDUI fallback: look for any card-like structure
@@ -200,17 +211,24 @@ def _parse_html(html: str, limit: int) -> list[JobSummary]:
 
     for card in cards[:limit]:
         try:
-            # Extract link
-            link_el = card.find("a", href=True)
+            # Extract link: prefer the full-link anchor (D1)
+            link_el = card.select_one("a.base-card__full-link")
+            if not link_el:
+                link_el = card.find("a", href=True)
             if not link_el:
                 continue
 
-            href = link_el.get("href", "")
+            href_attr = link_el.get("href", "")
+            href = href_attr if isinstance(href_attr, str) else (
+                " ".join(href_attr) if href_attr else ""
+            )
             if not href or "/jobs/view/" not in href:
                 continue
 
-            # Clean URL
-            job_id_match = re.search(r"jobs/view/(\d+)", href)
+            # Clean URL — id is the TRAILING digit group of the slug segment
+            # (href form: /jobs/view/<title-slug>-<id>?tracking...)
+            segment = href.split("/jobs/view/", 1)[1].split("?", 1)[0].split("#", 1)[0]
+            job_id_match = re.search(r"(\d+)\s*$", segment) or re.search(r"(\d{6,})", href)
             if not job_id_match:
                 continue
             job_id = job_id_match.group(1)
@@ -220,54 +238,56 @@ def _parse_html(html: str, limit: int) -> list[JobSummary]:
 
             url = f"https://www.linkedin.com/jobs/view/{job_id}"
 
-            # Extract title - h3 anywhere in card
-            title_el = card.find("h3")
-            if not title_el:
-                title_el = card.find("span", class_="title")
+            # Extract title — h3 in card, sr-only span inside full-link as fallback
+            title_el = card.select_one("h3.base-search-card__title") or card.find("h3")
+            if not title_el and link_el:
+                title_el = link_el.select_one("span.sr-only")
             title = title_el.get_text(strip=True) if title_el else ""
 
-            # Extract company - h4 subtitle
-            company_el = card.find("h4")
+            # Extract company — h4 subtitle link, plain h4 as fallback
+            company_el = card.select_one("h4.base-search-card__subtitle a") or card.find("h4")
             if not company_el:
                 company_el = card.find("span", class_="subtitle")
             company = company_el.get_text(strip=True) if company_el else ""
 
-            # Extract location - span inside location div
-            loc_el = card.find("span", class_="location")
+            # Extract location — guest API span, legacy variants as fallback
+            loc_el = card.select_one("span.job-search-card__location")
+            if not loc_el:
+                loc_el = card.find("span", class_="location")
             if not loc_el:
                 loc_el = card.find("li", class_="location")
             if not loc_el:
-                # Try the location div (legacy LinkedIn format)
                 loc_div = card.find("div", class_="base-search-card__location")
                 if loc_div:
                     loc_el = loc_div.find("span")
             location = loc_el.get_text(strip=True) if loc_el else ""
 
-            # Extract posted time
+            # Country heuristic (D1): guest cards show country or
+            # 'City, State, Country' — last comma segment is the country.
+            country = None
+            if location:
+                parts = [p.strip() for p in location.split(",") if p.strip()]
+                country = parts[-1] if parts else None
+
+            # Extract posted time — <time datetime=...> + relative text
             posted = None
             posted_datetime = None
-            time_el = card.find("time")
+            relative = None
+            time_el = card.select_one("time.job-search-card__listdate") or card.find("time")
             if time_el:
                 posted_datetime = time_el.get("datetime")
-                posted = posted_datetime
-
-            # Extract seniority/employment type
-            seniority = None
-            employment_type = None
-
-            # Extract applies count
-            applies = None
+                relative = " ".join(time_el.get_text().split())
+                posted = relative or posted_datetime
 
             job = JobSummary(
                 title=title,
                 url=url,
                 company=company,
                 location=location,
+                country=country,
                 posted=posted,
                 posted_datetime=posted_datetime,
-                seniority=seniority,
-                employment_type=employment_type,
-                applies=applies,
+                time=relative,
             )
             jobs.append(job)
 
