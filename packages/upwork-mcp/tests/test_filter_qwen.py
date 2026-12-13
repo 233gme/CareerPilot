@@ -14,12 +14,12 @@ import urllib.request
 # Mock-вакансии: 7 тестовых случаев
 MOCK_JOBS = [
     {
-        "title": "Senior React Developer for SaaS Platform",
+        "title": "Senior Backend Developer for SaaS Platform",
         "url": "https://www.upwork.com/jobs/~000000000000000001",
-        "description": "Ищем опытного React-разработчика для построения аналитической панели. Нужно чтобы кто-то уже строил MVP для edtech. Технологии: React, TypeScript, Next.js, D3.js.",
+        "description": "Ищем опытного backend-разработчика для построения аналитической панели. Нужно чтобы кто-то уже строил MVP для edtech. Технологии: Python, Django, PostgreSQL.",
         "budget": "Hourly",
         "hourly_range": {"min": 30, "max": 60},
-        "skills": ["React", "TypeScript", "Next.js", "D3.js"],
+        "skills": ["Python", "Django", "PostgreSQL", "Redis"],
         "posted": "18 minutes ago",
         "proposals": 5,
         "client": {
@@ -48,10 +48,10 @@ MOCK_JOBS = [
     {
         "title": "Full-Stack Engineer for Media Platform",
         "url": "https://www.upwork.com/jobs/~000000000000000003",
-        "description": "MVP build для медиа-платформы с ongoing code review. Ищем senior-разработчика с опытом в React, Node.js, PostgreSQL. Бюджет обсуждается.",
+        "description": "MVP build для медиа-платформы с ongoing code review. Ищем senior-разработчика с опытом в Java, Spring, PostgreSQL. Бюджет обсуждается.",
         "budget": "Hourly",
         "hourly_range": {"min": 40, "max": 80},
-        "skills": ["React", "Node.js", "PostgreSQL", "TypeScript", "AWS"],
+        "skills": ["Java", "Spring", "PostgreSQL", "Kubernetes", "AWS"],
         "posted": "5 hours ago",
         "proposals": 35,
         "client": {
@@ -78,12 +78,12 @@ MOCK_JOBS = [
         }
     },
     {
-        "title": "React Native App for Fitness",
+        "title": "Mobile Developer for Fitness App",
         "url": "https://www.upwork.com/jobs/~000000000000000005",
         "description": "Строим фитнес-приложение. Нужен кто-то кто уже работал с HealthKit и Wearable API. Интересный проект с большими возможностями.",
         "budget": "Hourly",
         "hourly_range": {"min": 25, "max": 50},
-        "skills": ["React Native", "TypeScript", "Swift", "HealthKit"],
+        "skills": ["Kotlin", "Android", "Java", "HealthKit"],
         "posted": "45 minutes ago",
         "proposals": 8,
         "client": {
@@ -112,10 +112,10 @@ MOCK_JOBS = [
     {
         "title": "E-commerce Platform with AI Recommendations",
         "url": "https://www.upwork.com/jobs/~000000000000000007",
-        "description": "Строим e-commerce платформу с AI-рекомендациями. Нужно: React, Next.js, Python, FastAPI, PostgreSQL. Долгосрочный проект с потенциалом роста. Ищем партнёра, а не исполнителя.",
+        "description": "Строим e-commerce платформу с AI-рекомендациями. Нужно: Python, FastAPI, PostgreSQL. Долгосрочный проект с потенциалом роста. Ищем партнёра, а не исполнителя.",
         "budget": "Hourly",
         "hourly_range": {"min": 50, "max": 100},
-        "skills": ["React", "Next.js", "Python", "FastAPI", "PostgreSQL", "Machine Learning"],
+        "skills": ["Python", "FastAPI", "PostgreSQL", "Machine Learning"],
         "posted": "30 minutes ago",
         "proposals": 15,
         "client": {

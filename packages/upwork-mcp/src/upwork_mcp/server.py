@@ -149,7 +149,7 @@ async def upwork_list_job_links(
 @mcp.tool()
 async def remote_ok_fetch(
     limit: Annotated[int, Field(description="Maximum number of jobs", ge=1, le=100)] = 50,
-    tags: Annotated[list[str] | None, Field(description="Filter by tags (e.g., ['react', 'typescript'])")] = None,
+    tags: Annotated[list[str] | None, Field(description="Filter by tags (e.g., ['backend', 'python'])")] = None,
     filter_jobs: Annotated[bool, Field(description="Apply hard filters + Match (Config/Filters/REMOTEOK.md)")] = False,
 ) -> list[dict]:
     """Fetch jobs from RemoteOK public API.

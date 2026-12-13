@@ -13,7 +13,7 @@ MOCK_HTML = """
 <div class="base-search-card__info">
     <div class="base-search-card__title">
         <a href="https://www.linkedin.com/jobs/view/3456789012" class="base-card__full-link">
-            <h3>Senior React Developer</h3>
+            <h3>Senior Backend Developer</h3>
         </a>
     </div>
     <div class="base-search-card__subtitle">
@@ -28,7 +28,7 @@ MOCK_HTML = """
 <div class="base-search-card__info">
     <div class="base-search-card__title">
         <a href="https://www.linkedin.com/jobs/view/3456789013" class="base-card__full-link">
-            <h3>Full-Stack Engineer (Next.js)</h3>
+            <h3>Full-Stack Engineer</h3>
         </a>
     </div>
     <div class="base-search-card__subtitle">
@@ -59,14 +59,14 @@ MOCK_HTML = """
 
 EXPECTED_JOBS = [
     {
-        "title": "Senior React Developer",
+        "title": "Senior Backend Developer",
         "url": "https://www.linkedin.com/jobs/view/3456789012",
         "company": "Stripe",
         "location": "San Francisco, CA (Remote)",
         "posted_datetime": "2024-12-07",
     },
     {
-        "title": "Full-Stack Engineer (Next.js)",
+        "title": "Full-Stack Engineer",
         "url": "https://www.linkedin.com/jobs/view/3456789013",
         "company": "Vercel",
         "location": "Remote",

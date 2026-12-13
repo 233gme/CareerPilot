@@ -50,7 +50,7 @@ def _is_cf(result: list[dict] | dict) -> bool:
 async def main() -> int:
     parser = argparse.ArgumentParser(description="CareerPilot E2E run")
     parser.add_argument("--limit", type=int, default=5, help="jobs per browser source")
-    parser.add_argument("--query", default="React", help="search query")
+    parser.add_argument("--query", default="backend", help="search query")
     parser.add_argument(
         "--notify",
         action="store_true",

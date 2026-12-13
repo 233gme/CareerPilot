@@ -47,7 +47,7 @@ curl http://127.0.0.1:8932/   # linkedin-mcp
 
 ### Upwork
 ```
-URL: https://www.upwork.com/nx/find-work/best-matches?q=React+Next.js&f_EA=1
+URL: https://www.upwork.com/nx/find-work/best-matches?q=<search_query>&f_EA=1
 Параметры:
   q=       — ключевые слова
   t=0      — hourly, t=1 — fixed
@@ -72,7 +72,7 @@ URL: https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?
 
 ### RemoteOK (API, без браузера)
 ```python
-# MCP tool: remote_ok_fetch(limit=50, tags=['react', 'typescript'])
+# MCP tool: remote_ok_fetch(limit=50, tags=['backend'])
 # API: https://remoteok.com/api
 # Возвращает: title, company, url, salary, location, tags
 # SSL context отключён (CERT_NONE) для локальной разработки
@@ -287,10 +287,7 @@ response = requests.post(
 ├── Profile/
 │   ├── profile.md              ← единый профиль кандидата
 │   └── cv/
-│       ├── fullstack_ru.md
-│       ├── fullstack_en.md
-│       ├── frontend_ru.md
-│       └── frontend_en.md
+│       └── candidate_cv.md     ← резюме кандидата
 ├── Jobs/
 │   ├── YYYY-MM-DD/             ← папка на дату (с 2026-12-10)
 │   │   └── HH-MM.md            ← отчёт cron-прогона (время начала)

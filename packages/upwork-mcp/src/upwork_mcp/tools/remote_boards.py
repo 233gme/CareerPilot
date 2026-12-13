@@ -34,7 +34,7 @@ async def _fetch_remoteok_impl(limit: int = 50, tags: list[str] | None = None) -
     
     Args:
         limit: Maximum number of jobs to return
-        tags: Filter by tags (e.g., ['react', 'typescript'])
+        tags: Filter by tags (e.g., ['backend', 'python'])
     
     Returns:
         List of job dicts with title, company, url, salary, location

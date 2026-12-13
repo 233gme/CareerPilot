@@ -8,11 +8,11 @@ GUEST_CARD = """
   <div class="base-card relative w-full base-card--link base-search-card base-search-card--link job-search-card"
        data-entity-urn="urn:li:jobPosting:4499718434">
     <a class="base-card__full-link absolute top-0" data-tracking-control-name="public_jobs_jserp-result_search-card"
-       href="https://ge.linkedin.com/jobs/view/lead-react-native-engineer-at-patrianna-4499718434?position=1&amp;pageNum=0&amp;refId=EuRibv86%3D%3D&amp;trackingId=5gNWZJrM%3D">
-      <span class="sr-only">Lead React Native Engineer</span>
+       href="https://ge.linkedin.com/jobs/view/lead-mobile-engineer-at-patrianna-4499718434?position=1&amp;pageNum=0&amp;refId=EuRibv86%3D%3D&amp;trackingId=5gNWZJrM%3D">
+      <span class="sr-only">Lead Mobile Engineer</span>
     </a>
     <div class="base-search-card__info">
-      <h3 class="base-search-card__title">Lead React Native Engineer</h3>
+      <h3 class="base-search-card__title">Lead Mobile Engineer</h3>
       <h4 class="base-search-card__subtitle">
         <a class="hidden-nested-link" href="https://www.linkedin.com/company/patrianna?trk=x">Patrianna</a>
       </h4>
@@ -34,7 +34,7 @@ def test_guest_card_parses_fully():
     jobs = _parse_html(GUEST_CARD, limit=5)
     assert len(jobs) == 1
     job = jobs[0]
-    assert job.title == "Lead React Native Engineer"
+    assert job.title == "Lead Mobile Engineer"
     assert job.url == "https://www.linkedin.com/jobs/view/4499718434"
     assert job.company == "Patrianna"
     assert job.location == "Georgia"

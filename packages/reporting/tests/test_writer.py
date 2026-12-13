@@ -85,9 +85,9 @@ def test_from_decision_pass_only():
         "url": "https://u/1",
         "match": {"match_percent": 88.0},
     }
-    item = ReportJob.from_decision(decision, {"title": "React Dev"})
+    item = ReportJob.from_decision(decision, {"title": "Backend Dev"})
     assert item is not None
-    assert (item.source, item.title, item.match_percent) == ("upwork", "React Dev", 88.0)
+    assert (item.source, item.title, item.match_percent) == ("upwork", "Backend Dev", 88.0)
 
     for status in ("skip", "pending"):
         assert ReportJob.from_decision({**decision, "status": status}, {"title": "x"}) is None

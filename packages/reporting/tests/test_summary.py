@@ -19,9 +19,9 @@ def test_summary_header_and_sources():
         "upwork": {"fetched": 5, "new": 2, "pass": 1, "skip": 1, "pending": 0},
         "remoteok": {"fetched": 20, "new": 3, "pass": 0, "skip": 3, "pending": 0},
     }
-    text = build_run_summary(summary, _items(1), "Jobs/2026-12-13/18-30.md", STARTED, query="React")
+    text = build_run_summary(summary, _items(1), "Jobs/2026-12-13/18-30.md", STARTED, query="backend")
     lines = text.splitlines()
-    assert lines[0] == "CareerPilot run 2026-12-13 18:30 | query: React"
+    assert lines[0] == "CareerPilot run 2026-12-13 18:30 | query: backend"
     assert any(l.startswith("🟣 upwork:") and "pass=1" in l for l in lines)
     assert any(l.startswith("🌐 remoteok:") for l in lines)
     assert lines[-1] == "report: Jobs/2026-12-13/18-30.md"

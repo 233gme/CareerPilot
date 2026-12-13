@@ -12,7 +12,7 @@ CDP_PORT = int(os.environ.get("CDP_PORT", 9222))
 PROFILE_DIR = Path.home() / ".upwork-mcp" / "chrome-profile"
 
 # Defaults
-DEFAULT_KEYWORDS = "React"
+DEFAULT_KEYWORDS = "backend"
 DEFAULT_LOCATION = ""
 DEFAULT_DISTANCE = 25
 DEFAULT_TIME_POSTED = "any"
