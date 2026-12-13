@@ -47,13 +47,12 @@ CareerPilot/
 │   ├── notify/                 ← Telegram-уведомления
 │   ├── upwork-mcp/             ← upwork MCP-сервер (:8931)
 │   └── linkedin-mcp/           ← linkedin MCP-сервер (:8932)
-├── IDEA.md                     ← план и архитектура (вне git)
-├── STATUS.md
+├── IDEA.md                     ← план, архитектура и статус системы (вне git)
 ├── SKILLS.md
 └── README.md
 ```
 
-Документация: `STATUS.md` — текущее состояние; `SKILLS.md` — runbook (CF-guard,
+Документация: `IDEA.md` §9 — текущее состояние системы; `SKILLS.md` — runbook (CF-guard,
 cron, dataless-риски); `IDEA.md` — план и архитектура (вне git).
 
 ## Пошаговый запуск
@@ -127,9 +126,3 @@ uv run pytest
 проверка CDP → прогрев Bonsai → ротация запроса из Query-паттернов
 `settings.md` → `run_e2e.py --notify`. Runbook: `SKILLS.md` §11. Управление:
 `cronjob_manage` (list → pause/resume/run).
-
-## Замечания по приватности
-
-Персональные данные кандидата (профиль, контакты, ID) в репозиторий не попадают:
-профиль и правила живут в Obsidian-vault, `IDEA.md` исключён из git, история
-репозитория прошла санитизацию. Авторские email коммитов — технические.
