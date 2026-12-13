@@ -170,6 +170,14 @@ def _parse_wwr(xml_text: str, limit: int, category: str | None) -> list[dict]:
             if loc_match:
                 location = loc_match.group(1).strip()
 
+        # Description: strip HTML from the RSS description (Match needs text;
+        # truncated to keep report/match payloads small)
+        desc_text = ""
+        if description:
+            from bs4 import BeautifulSoup
+
+            desc_text = " ".join(BeautifulSoup(description, "lxml").get_text(" ").split())[:2000]
+
         results.append({
             'title': job_title,
             'company': company,
@@ -179,6 +187,7 @@ def _parse_wwr(xml_text: str, limit: int, category: str | None) -> list[dict]:
             'category': category_el,
             'source': 'weworkremotely',
             'date': pub_date,
+            'description': desc_text,
         })
 
         if len(results) >= limit:

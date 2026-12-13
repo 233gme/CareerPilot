@@ -39,6 +39,13 @@ def test_region_becomes_location():
     assert jobs[0]["title"] == "General Counsel"
 
 
+def test_description_html_stripped():
+    jobs = _parse_wwr(RSS_SAMPLE, limit=10, category=None)
+    # RSS description is HTML-encoded; parser must yield plain text
+    assert "<img" not in jobs[0]["description"]
+    assert "logo.gif" not in jobs[0]["description"]
+
+
 def test_description_location_fallback_when_region_empty():
     jobs = _parse_wwr(RSS_SAMPLE, limit=10, category=None)
     assert jobs[1]["location"] == "Europe Only"
