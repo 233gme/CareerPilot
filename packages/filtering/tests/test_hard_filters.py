@@ -83,8 +83,8 @@ def test_upwork_missing_data_is_unknown_not_passed():
 
 # --- LinkedIn ---------------------------------------------------------------
 
-def test_linkedin_belarus_any_format():
-    checks = statuses(LinkedInHardFilter().check(linkedin_job(country="Belarus", work_type="On-site"), LINKEDIN_RULES))
+def test_linkedin_home_any_format():
+    checks = statuses(LinkedInHardFilter().check(linkedin_job(country="Utopia", work_type="On-site"), LINKEDIN_RULES))
     assert checks["location"] == CheckStatus.PASSED
 
 

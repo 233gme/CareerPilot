@@ -19,7 +19,7 @@ def test_parse_upwork_values():
 
 def test_parse_linkedin_values():
     rules = linkedin.parse(LINKEDIN_MD, "LINKEDIN.md")
-    assert rules.home_country == "Belarus"
+    assert rules.home_country == "Utopia"
     assert rules.posted_max_days == 3
 
 

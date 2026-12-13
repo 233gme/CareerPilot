@@ -10,7 +10,7 @@
 > | **Вспомогательная модель** | Bonsai 27B (`prism-ml/bonsai-27b`) через LM Studio `:1234` |
 > | **Железо** | Mac M4 Pro, 48 GB RAM |
 > | **Браузер** | Opera, CDP `:9222` (Chrome/Chromium запрещены) |
-> | **Рабочая папка** | `/Users/<me>/I/CareerPilot` |
+> | **Рабочая папка** | `~/I/CareerPilot` |
 > | **Git** | `main`, remote `github.com/233gme/CareerPilot`; IDEA.md в .gitignore |
 > | **Конфиг/данные** | Obsidian vault `Agent/CareerPilot/` (Config/, Jobs/, Profile/) |
 
