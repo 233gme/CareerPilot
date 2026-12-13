@@ -71,9 +71,24 @@ class UpworkHardFilter(HardFilter):
         else:
             results.append(passed("geo", f"geo={location}"))
 
-        # 6. Proposals (inclusive range)
+        # 6. Proposals (inclusive range).
+        #    Supports exact ints and the listing tier widget (D5 fix).
+        tier = job.get("proposals_tier")
         proposals = job.get("proposals")
-        if proposals is None or not isinstance(proposals, int) or proposals < 0:
+        if tier and "more_than" in tier:
+            if tier["more_than"] >= rules.proposals_max:
+                results.append(failed("proposals", f"more than {tier['more_than']} (max {rules.proposals_max})"))
+            else:
+                results.append(unknown("proposals", f"tier 'more than {tier['more_than']}' can exceed {rules.proposals_max}"))
+        elif tier and {"min", "max"} <= set(tier):
+            lo, hi = tier["min"], tier["max"]
+            if hi <= rules.proposals_max and lo >= rules.proposals_min:
+                results.append(passed("proposals", f"tier [{lo}, {hi}] within [{rules.proposals_min}, {rules.proposals_max}]"))
+            elif lo > rules.proposals_max or hi < rules.proposals_min:
+                results.append(failed("proposals", f"tier [{lo}, {hi}] outside range"))
+            else:
+                results.append(unknown("proposals", f"tier [{lo}, {hi}] straddles boundary"))
+        elif proposals is None or not isinstance(proposals, int) or proposals < 0:
             results.append(unknown("proposals", "job.proposals missing/invalid"))
         elif rules.proposals_min <= proposals <= rules.proposals_max:
             results.append(passed("proposals", f"{proposals} in [{rules.proposals_min}, {rules.proposals_max}]"))

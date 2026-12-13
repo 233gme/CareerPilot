@@ -59,6 +59,46 @@ def parse_budget(text: str) -> dict:
     return {}
 
 
+def parse_spendings(text: str) -> bool | None:
+    """Client spendings widget → hire_history proxy (D5 fix, 2026-12-12).
+
+    '$9K+ spent' -> True (past spend implies at least one hire)
+    '$0 spent'   -> False
+    unparseable  -> None (→ Unknown in the filter, never a silent pass)
+    """
+    if not text:
+        return None
+    m = re.search(r"\$([\d,.]+)\s*([KMB]?)", text, re.IGNORECASE)
+    if not m:
+        return None
+    try:
+        value = float(m.group(1).replace(",", ""))
+    except ValueError:
+        return None
+    mult = {"K": 1_000, "M": 1_000_000, "B": 1_000_000_000}.get(m.group(2).upper(), 1)
+    return value * mult > 0
+
+
+def parse_proposals_tier(text: str) -> dict | None:
+    """Proposals tier widget → structured range (D5 fix, 2026-12-12).
+
+    '10 to 15'      -> {'min': 10, 'max': 15}
+    'More than 20'  -> {'more_than': 20}
+    '20+'           -> {'more_than': 20}
+    unrecognised    -> None
+    """
+    if not text:
+        return None
+    low = text.lower().strip()
+    m = re.match(r"(\d+)\s*to\s*(\d+)", low)
+    if m:
+        return {"min": int(m.group(1)), "max": int(m.group(2))}
+    m = re.match(r"more than\s*(\d+)", low) or re.match(r"(\d+)\s*\+", low)
+    if m:
+        return {"more_than": int(m.group(1))}
+    return None
+
+
 async def search_jobs(params: JobSearchParams) -> list[dict]:
     """Search for jobs on Upwork matching the specified criteria.
 
@@ -138,6 +178,31 @@ async def search_jobs(params: JobSearchParams) -> list[dict]:
                         break
                 if "budget" in job:
                     break
+
+            # D5 fix (2026-12-12): client widgets from the listing tile
+            client = {}
+            pay_el = await section.query_selector("[data-test='payment-verification-status']")
+            if pay_el:
+                pay_text = (await pay_el.text_content() or "").lower()
+                client["payment_verified"] = "verified" in pay_text and "not" not in pay_text
+            country_el = await section.query_selector("[data-test='client-country']")
+            if country_el:
+                country = (await country_el.text_content() or "").strip()
+                if country:
+                    client["location"] = country
+            spend_el = await section.query_selector("[data-test='client-spendings']")
+            if spend_el:
+                hire = parse_spendings(await spend_el.text_content() or "")
+                if hire is not None:
+                    client["hire_history"] = hire
+            if client:
+                job["client"] = client
+
+            tier_el = await section.query_selector("[data-test='proposals-tier']")
+            if tier_el:
+                tier = parse_proposals_tier(await tier_el.text_content() or "")
+                if tier:
+                    job["proposals_tier"] = tier
 
             # Get skills
             skill_els = await section.query_selector_all("button, [class*='skill'], [class*='token']")

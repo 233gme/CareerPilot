@@ -8,8 +8,8 @@ live-прогоны — по скиллу `live-e2e-runs` (пре-флайт к�
 
 | # | Задача | Кто | Статус |
 |---|---|---|---|
-| 1 | **D7** — `get_job_details` (Upwork): `networkidle` таймаутится → `domcontentloaded` + ожидание селекторов | код | 🔄 код готов; live-проверка ждёт логина Upwork |
-| 2 | **D5** — Upwork-поиск без `client.*` полей: исследование разметки листинга (payment verified / hire history / location / proposals) → расширение парсера; фолбэк — догрузка деталей | код (+исследование) | ⬜ |
+| 1 | **D7** — `get_job_details` (Upwork): `networkidle` таймаутится → `domcontentloaded` + ожидание селекторов | код | ✅ live: 6с, без ошибок |
+| 2 | **D5** — Upwork-поиск без `client.*` полей: исследование разметки листинга (payment verified / hire history / location / proposals) → расширение парсера; фолбэк — догрузка деталей | код (+исследование) | ✅ live: client{payment_verified, location, hire_history} + proposals_tier в выдаче |
 | 3 | **D6** — Upwork `budget`-строка `"Hourly: $10-$40"` → структурные поля (`budget_type`, `hourly_range`, `fixed_amount`) | код | ✅ |
 | 4 | **D2a** — ISO 8601 в `parse_relative_days` + тесты (чинит и RemoteOK из прогона B) | код | ✅ |
 | 5 | **D1** — LinkedIn-парсер: обёртка `base-search-card` + URL из `base-card__full-link` + селекторы location/time | код | ⬜ |
@@ -46,3 +46,5 @@ live-прогоны — по скиллу `live-e2e-runs` (пре-флайт к�
 - 2026-12-12: #1 (D7) — код исправлен (`domcontentloaded` + wait_for_selector); live-проверка заблокирована: сессия Upwork не залогинена (sign-in маркер на best-matches) — ждёт логина пользователя в Opera. Поиск Upwork транзиторно пустит (Cloudflare).
 - 2026-12-12: #3 (D6) — `parse_budget` в upwork-поиске + `budget_type` в hard-фильтре; 7 тестов ✅.
 - 2026-12-12: #4 (D2a) — ISO 8601 в `parse_relative_days`; 7 тестов ✅ (чинит RemoteOK-дат из прогона B).
+- 2026-12-12: #1 (D7) — live-верификация после логина Upwork: get_job_details 6с, без ошибок ✅.
+- 2026-12-12: #2 (D5) — разметка исследована (data-test: payment-verification-status, client-country, client-spendings, proposals-tier); парсер отдаёт client{payment_verified, location, hire_history} + proposals_tier; hard-фильтр поддерживает tier-диапазоны; 13 тестов ✅; live-верификация ✅.

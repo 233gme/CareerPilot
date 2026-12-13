@@ -1,6 +1,9 @@
-"""D6 fix tests: structured budget parsing for the filtering contract."""
+"""D6 fix tests: structured budget parsing for the filtering contract.
 
-from upwork_mcp.tools.jobs import parse_budget
+Also covers D5 parse helpers (client spendings, proposals tier).
+"""
+
+from upwork_mcp.tools.jobs import parse_budget, parse_proposals_tier, parse_spendings
 
 
 def test_hourly_range():
@@ -38,3 +41,23 @@ def test_empty_and_unrecognised():
 def test_thousands_separator():
     result = parse_budget("Fixed: $1,500")
     assert result["fixed_amount"] == 1500.0
+
+
+# --- D5 helpers ---
+
+def test_parse_spendings():
+    assert parse_spendings("$9K+ spent") is True
+    assert parse_spendings("$1.5M spent") is True
+    assert parse_spendings("$0 spent") is False
+    assert parse_spendings("$0") is False
+    assert parse_spendings("") is None
+    assert parse_spendings("no data") is None
+
+
+def test_parse_proposals_tier():
+    assert parse_proposals_tier("10 to 15") == {"min": 10, "max": 15}
+    assert parse_proposals_tier("More than 20") == {"more_than": 20}
+    assert parse_proposals_tier("20+") == {"more_than": 20}
+    assert parse_proposals_tier("0 to 5") == {"min": 0, "max": 5}
+    assert parse_proposals_tier("") is None
+    assert parse_proposals_tier("unknown") is None
