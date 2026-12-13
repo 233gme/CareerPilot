@@ -38,7 +38,7 @@
 
 ### 4. Уведомления (пакет `notify`)
 - `send_telegram(text)`; креды `CAREERPILOT_TG_BOT_TOKEN` / `CAREERPILOT_TG_CHAT_ID` в env, fallback — чтение `~/.hermes/.env`; никогда не raise.
-- Канал проверен live 2026-12-13 (`sent: True`, сообщение доставлено @telegram_bot).
+- Канал проверен live 2026-12-13 (`sent: True`, сообщение доставлено telegram_bot).
 
 ### 5. Отчёты (пакет `reporting`)
 - `Jobs/YYYY-MM-DD/HH-MM.md` (время начала прогона), только Pass, группа `✅ Match (70–100%)`, сортировка по убыванию; CLI `python -m reporting.cli write`.
