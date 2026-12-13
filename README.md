@@ -1,0 +1,128 @@
+# CareerPilot
+
+Автоматизация поиска работы: сбор вакансий из четырёх источников, многоуровневая
+фильтрация по правилам кандидата, дедупликация, отчёты и уведомления в Telegram.
+Кандидат: senior React/TypeScript-разработчик, удалённо; профиль и правила хранятся
+в Obsidian-хранилище и **не** попадают в git.
+
+## Источники вакансий
+
+| Источник | Метод | Особенности |
+|---|---|---|
+| Upwork | Opera CDP (залогиненная сессия, через VPN) | client-поля, budget, proposals-tier; Fresh <2ч |
+| LinkedIn | Opera CDP (гостевой API, напрямую) | guest-разметка; work format из деталей |
+| RemoteOK | JSON API | локация из фида |
+| We Work Remotely | RSS | локация из `<region>` |
+
+## Пайплайн
+
+```
+fetch (4 источника)
+  → CF-guard (Cloudflare/bot-challenge/soft-block: уведомление + 2 ретрая ≤5 мин)
+  → dedup (dead_urls.json)
+  → Hard Filters (правила из Obsidian Config/Filters/*.md, runtime-парсинг)
+  → Match (Bonsai 27B через LM Studio; веса/порог из Config/MATCH_FILTER.md)
+  → статусы Pass / Skip / Pending
+  → отчёт Jobs/YYYY-MM-DD/HH-MM.md (только Pass, Match 70–100%)
+  → сводка в Telegram (notify)
+```
+
+Правила фильтрации — единственный источник истины Obsidian-MD-файлы; в Python
+дублей порогов нет. Unknown ≠ passed: недостающие данные → Pending, очередь
+`Config/pending.json`, повтор — `python -m filtering.cli retry`.
+
+## Структура (uv workspace)
+
+```
+packages/
+  shared-browser/  единый CDP-клиент Opera + cloudflare guard
+  dedup/           дедупликация URL (dead_urls.json)
+  lmstudio/        клиент LM Studio API (Bonsai 27B)
+  filtering/       hard filters (MD) + Match (Bonsai)
+  reporting/       отчёты прогонов + сводка для Telegram
+  notify/          send_telegram (креды через env, fallback ~/.hermes/.env)
+  upwork-mcp/      тулы Upwork (:8931) + proposals + classify_client_messages
+  linkedin-mcp/    тулы LinkedIn (:8932)
+scripts/run_e2e.py  E2E-оркестратор прогона
+```
+
+Документация: `STATUS.md` — текущее состояние; `SKILLS.md` — runbook (CF-guard,
+cron, dataless-риски); `IDEA.md` — план и архитектура (вне git).
+
+## Пошаговый запуск
+
+### 0. Требования
+
+- macOS, [uv](https://docs.astral.sh/uv/) (workspace-менеджер Python).
+- Opera (браузер проекта; Chrome не используется) с профилем, залогиненным на Upwork.
+- LM Studio с моделью `prism-ml/bonsai-27b` (Bonsai 27B).
+- Obsidian-хранилище с папкой `Agent/CareerPilot/Config/`: `Filters/*.md`,
+  `MATCH_FILTER.md`, `settings.md`, `prompts/`. Путь переопределяется переменной
+  `CAREERPILOT_CONFIG_DIR`.
+- Telegram-креды (опционально, для уведомлений): `CAREERPILOT_TG_BOT_TOKEN`,
+  `CAREERPILOT_TG_CHAT_ID` в окружении или в `~/.hermes/.env`.
+
+### 1. Клонировать и синхронизировать зависимости
+
+```bash
+git clone https://github.com/233gme/CareerPilot.git
+cd CareerPilot
+uv sync
+```
+
+### 2. Запустить Opera с CDP-портом 9222
+
+```bash
+pkill -f "Opera.app/Contents/MacOS/Opera" 2>/dev/null; sleep 1
+"/Applications/Opera.app/Contents/MacOS/Opera" \
+  --remote-debugging-port=9222 \
+  --user-data-dir="$HOME/Library/Application Support/com.operasoftware.Opera" \
+  --no-first-run --no-default-browser-check &
+curl -s http://127.0.0.1:9222/json/version   # проверка: JSON-ответ = ок
+```
+
+Upwork открывается через Opera VPN, LinkedIn — напрямую (split tunneling в
+настройках VPN Opera). Сессия Upwork должна быть залогинена вручную.
+
+### 3. Загрузить Bonsai в LM Studio и прогреть
+
+LM Studio выгружает модель по idle-TTL (~1ч), поэтому перед серией запросов:
+
+```bash
+export PATH="$HOME/.lmstudio/bin:$PATH"
+lms load prism-ml/bonsai-27b
+uv run python -c "from lmstudio import LMStudioClient; \
+  print(LMStudioClient().chat('Reply with OK only.', max_tokens=50).content)"
+sleep 180   # прогрев перед нагрузкой
+```
+
+### 4. Ручной прогон
+
+```bash
+uv run python scripts/run_e2e.py --limit 5 --query "React"          # без уведомления
+uv run python scripts/run_e2e.py --limit 5 --query "React" --notify # + сводка в Telegram
+```
+
+Результат: отчёт `Jobs/YYYY-MM-DD/HH-MM.md` в vault (только Pass), skip-URL в
+`dead_urls.json`, pending — в `pending.json`.
+
+### 5. Тесты
+
+```bash
+uv run pytest
+```
+
+Падения env-тестов (`test_browser`, `test_filter_qwen`) ожидаемы без Opera/LLM.
+
+### 6. Плановые прогоны (cron)
+
+Прогоны ставятся как Hermes cronjob (пример расписания — каждые 90 минут):
+проверка CDP → прогрев Bonsai → ротация запроса из Query-паттернов
+`settings.md` → `run_e2e.py --notify`. Runbook: `SKILLS.md` §11. Управление:
+`cronjob_manage` (list → pause/resume/run).
+
+## Замечания по приватности
+
+Персональные данные кандидата (профиль, контакты, ID) в репозиторий не попадают:
+профиль и правила живут в Obsidian-vault, `IDEA.md` исключён из git, история
+репозитория прошла санитизацию. Авторские email коммитов — технические.
