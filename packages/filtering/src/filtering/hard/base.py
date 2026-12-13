@@ -69,4 +69,16 @@ def parse_relative_days(posted: str | None) -> float | None:
             return max(0.0, round(age_days, 2))
         except ValueError:
             return None
+    # RFC 822 / RSS pubDate (D4 fix): 'Wed, 09 Dec 2026 15:54:32 +0000'
+    try:
+        from email.utils import parsedate_to_datetime
+
+        dt = parsedate_to_datetime(text)
+        if dt is not None:
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            age_days = (datetime.now(timezone.utc) - dt).total_seconds() / 86400.0
+            return max(0.0, round(age_days, 2))
+    except (ValueError, TypeError):
+        return None
     return None

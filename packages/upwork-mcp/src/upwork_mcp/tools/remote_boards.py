@@ -110,56 +110,69 @@ async def fetch_weworkremotely(limit: int = 50, category: str | None = None) -> 
         req = Request(WWR_RSS, headers={"User-Agent": "HR-Agent/1.0"})
         with urlopen(req, timeout=30, context=SSL_CONTEXT) as resp:
             xml_text = resp.read().decode()
-        
-        root = ET.fromstring(xml_text)
-        channel = root.find('channel')
-        if channel is None:
-            return []
-        
-        results = []
-        for item in channel.findall('item'):
-            title = item.findtext('title', '')
-            link = item.findtext('link', '')
-            description = item.findtext('description', '')
-            pub_date = item.findtext('pubDate', '')
-            category_el = item.findtext('category', '')
-            
-            # Filter by category if specified
-            if category and category.lower() not in (category_el or '').lower():
-                continue
-            
-            # Clean title (often "Company: Job Title")
-            if ':' in title:
-                company, job_title = title.split(':', 1)
-                company = company.strip()
-                job_title = job_title.strip()
-            else:
-                company = ''
-                job_title = title
-            
-            # Extract location from description
-            location = ''
+    except Exception:
+        return []
+
+    return _parse_wwr(xml_text, limit, category)
+
+
+def _parse_wwr(xml_text: str, limit: int, category: str | None) -> list[dict]:
+    """Parse WWR RSS XML into job dicts (split out for testability, D4 fix).
+
+    D4 fix (2026-12-12): the feed carries a <region> element ('Anywhere in the
+    World') which the hard filter requires; previously location was scraped
+    from a 'Location:' line in the description that the feed does not contain,
+    so every job ended up Unknown → Pending.
+    """
+    root = ET.fromstring(xml_text)
+    channel = root.find('channel')
+    if channel is None:
+        return []
+
+    results = []
+    for item in channel.findall('item'):
+        title = item.findtext('title', '')
+        link = item.findtext('link', '')
+        description = item.findtext('description', '')
+        pub_date = item.findtext('pubDate', '')
+        category_el = item.findtext('category', '')
+        region = (item.findtext('region', '') or '').strip()
+
+        # Filter by category if specified
+        if category and category.lower() not in (category_el or '').lower():
+            continue
+
+        # Clean title (often "Company: Job Title")
+        if ':' in title:
+            company, job_title = title.split(':', 1)
+            company = company.strip()
+            job_title = job_title.strip()
+        else:
+            company = ''
+            job_title = title
+
+        # Location: RSS <region> first (D4), description 'Location:' as fallback
+        location = region
+        if not location:
             loc_match = re.search(r'Location:\s*([^<\n]+)', description)
             if loc_match:
                 location = loc_match.group(1).strip()
-            
-            results.append({
-                'title': job_title,
-                'company': company,
-                'url': link,
-                'location': location,
-                'category': category_el,
-                'source': 'weworkremotely',
-                'date': pub_date,
-            })
-            
-            if len(results) >= limit:
-                break
-        
-        return results
-        
-    except Exception as e:
-        return [{'error': f'WWR fetch failed: {str(e)}'}]
+
+        results.append({
+            'title': job_title,
+            'company': company,
+            'url': link,
+            'location': location,
+            'region': region,
+            'category': category_el,
+            'source': 'weworkremotely',
+            'date': pub_date,
+        })
+
+        if len(results) >= limit:
+            break
+
+    return results
 
 
 # ============================================================================
