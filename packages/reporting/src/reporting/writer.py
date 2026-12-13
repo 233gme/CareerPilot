@@ -20,7 +20,7 @@ from pathlib import Path
 
 from .config import resolve_jobs_dir
 
-# Canonical source order and headings (same emoji as Jobs/_templates/daily.md)
+# Canonical source order and headings (канон формата отчёта живёт здесь)
 SOURCES: list[tuple[str, str]] = [
     ("linkedin", "🔵 LinkedIn"),
     ("upwork", "🟣 Upwork"),

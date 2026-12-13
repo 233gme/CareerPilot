@@ -289,16 +289,13 @@ response = requests.post(
 │   └── cv/
 │       └── candidate_cv.md     ← резюме кандидата
 ├── Jobs/
-│   ├── YYYY-MM-DD/             ← папка на дату (с 2026-12-10)
-│   │   └── HH-MM.md            ← отчёт cron-прогона (время начала)
-│   └── _templates/
-│       ├── daily.md            ← устарел (формат прогона теперь в коде reporting)
-│       └── vacancy.md          ← шаблон вакансии
+│   └── YYYY-MM-DD/             ← папка на дату (с 2026-12-10)
+│       └── HH-MM.md            ← отчёт cron-прогона (время начала)
 ├── Config/
 │   ├── settings.md             ← только общие настройки поиска
 │   ├── Filters/                ← платформенные MD: все Hard Filters (канон)
 │   ├── MATCH_FILTER.md         ← Match, пороги Pass/Skip, блокеры (канон)
-│   ├── filters.md              ← фильтры по источникам (статус + план)
+│   ├── pending.json            ← очередь Pending (retry через filtering.cli)
 │   ├── dead_urls.json          ← дедупликация
 │   └── _index.md               ← навигация
 └── _archive/                   ← старые версии
