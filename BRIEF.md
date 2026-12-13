@@ -16,6 +16,7 @@ live-прогоны — по скиллу `live-e2e-runs` (пре-флайт к�
 | 6 | **D2b** — маппинг полей LinkedIn-фильтра + стратегия work_type | решение B1/B2/B3 | ✅ маппинг в D1; формат отсутствует → Unknown→Pending; правило employment type НЕ вводится (решение 2026-12-12) |
 | 7 | **D4** — WWR location пуст: исследование RSS на region; если нет — правка MD | код или правка MD | ✅ region есть в RSS → парсер берёт его (+RFC822 pubDate); правка MD не нужна |
 | 12 | **CF-guard** — единый алгоритм для всех платформ: Telegram-уведомление + 2 ретрая ≤5 мин + идти дальше | код | ✅ пакет notify + shared_browser.cloudflare + обёртки на всех тулах; 8 тестов |
+| 13 | **§6.4** — proposals.py + Bonsai: вспомогательная обработка (classify_client_messages + валидация + деградация) | код | ✅ живой тест: 4 категории верно, 80 с; 8 unit-тестов; IDEA.md этап 4 → ✅ |
 
 ## Блок 2 — Прогон и верификация
 
@@ -56,3 +57,4 @@ live-прогоны — по скиллу `live-e2e-runs` (пре-флайт к�
 - 2026-12-12: #12 (CF-guard) — правило пользователя: при Cloudflare-верификации (любая платформа) → Telegram-уведомление → 2 ретрая в пределах 5 мин → идти дальше. Пакет notify (env CAREERPILOT_TG_*), shared_browser.cloudflare.with_cloudflare_retry, обёртки на search/details/list_links (upwork), search/paginated/details (linkedin), fetch (remoteok/wwr). 8 тестов guard + 3 notify. Правило в SKILLS.md §10.
 - 2026-12-13: #8/#9/#10 (Блок 2) — пре-флайт подтвердил контракты LinkedIn/WWR/RemoteOK; Upwork транзиторно пуст (soft-block/CF). scripts/run_e2e.py создан и прогнан end-to-end (отчёт Jobs/2026-12-13/16-40.md, 0 pass; статусы корректны; dedup отсёк повторные WWR). filtering.cli retry прогнан: 59 stale-записей (до D4) остаются pending — ре-фетч не выполнен из них, чистка на решение пользователя. RU-заголовки CF добавлены в CLOUDFLARE_TITLES (коммит ранее).
 - 2026-12-13: #11 — Match/Bonsai верифицирован на живых WWR-вакансиях (hard pass → Bonsai → match% 23.8/5.0 → Skip; 1 pending match-unknown). WWR-парсер теперь отдаёт description (HTML→текст, ≤2000 симв.) — Match перестал быть «голым»; bs4/lxml добавлены в runtime-зависимости upwork-mcp. Блок 2 закрыт.
+- 2026-12-13: #13 (§6.4) — classify_client_messages в proposals.py: Bonsai chat_json + валидация контракта (enum категорий, длина, bool) + деградация в unclassified при недоступности/мусоре; lmstudio в зависимостях upwork-mcp; 8 unit-тестов + живой тест (4 сообщения, 80 с, категории и reply_needed верны). Живой тест Bonsai-клиента по схеме прогрева (вызов → 3 мин → 3 запроса 27–51 с) пройден ранее.
