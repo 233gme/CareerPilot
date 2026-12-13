@@ -108,6 +108,12 @@ def test_linkedin_missing_data_unknown():
     assert checks["posted_date"] == CheckStatus.UNKNOWN
 
 
+def test_linkedin_abroad_missing_format_is_unknown():
+    # Decision 2026-12-12: no work format on card → Unknown → Pending, not Skip
+    checks = statuses(LinkedInHardFilter().check(linkedin_job(country="Poland", work_type=""), LINKEDIN_RULES))
+    assert checks["location"] == CheckStatus.UNKNOWN
+
+
 # --- RemoteOK / WWR ----------------------------------------------------------
 
 def test_remoteok_passes_without_verified_field():

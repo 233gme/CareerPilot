@@ -27,11 +27,15 @@ class LinkedInHardFilter(HardFilter):
             results.append(unknown("location", "job country/location missing"))
         elif str(country).strip().lower() == rules.home_country.lower():
             results.append(passed("location", f"{rules.home_country}: any work format allowed"))
+        elif not work_type:
+            # Decision 2026-12-12: missing work format is Unknown → Pending,
+            # never a silent Skip (project principle: no data ≠ failed).
+            results.append(unknown("location", "work format unknown — cannot confirm remote"))
         elif "remote" in work_type.lower():
             results.append(passed("location", f"{country}: remote"))
         else:
             results.append(
-                failed("location", f"{country}: work format '{work_type or 'unknown'}' is not remote")
+                failed("location", f"{country}: work format '{work_type}' is not remote")
             )
 
         # 2. Posted Date
