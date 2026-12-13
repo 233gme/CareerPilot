@@ -96,7 +96,7 @@
 - 2026-12-09: переименование HR_Automatisation → CareerPilot; orphan-коммит `9e5fc2d`; пакет `dedup`.
 - 2026-12-10: пакет `filtering` (MD hard filters + Match); Cover letter workflow (промпты в Obsidian); проверка памяти пройдена; Apple Reminders исключены.
 - 2026-12-12: Блок 1 — D7 (details), D5 (client-поля), D6 (structured budget), D2a (ISO dates), D1 (guest-API парсер), D2b (absent format → Unknown), D4 (WWR region); CF-guard + `notify` (единый алгоритм, решение пользователя).
-- 2026-12-13: soft-block эвристика; fallback кредов notify; E2E-прогон (`run_e2e.py`, отчёт 16-40); retry-очередь очищена; Match-верификация на живых WWR; §6.4 (`classify_client_messages`); живой тест Bonsai по схеме прогрева; Telegram-канал подтверждён; **Блок 3**: cron 90 мин (`90a786702564`) + `--notify` в run_e2e + build_run_summary.
+- 2026-12-13: soft-block эвристика; fallback кредов notify; E2E-прогон (`run_e2e.py`, отчёт 16-40); retry-очередь очищена; Match-верификация на живых WWR; §6.4 (`classify_client_messages`); живой тест Bonsai по схеме прогрева; Telegram-канал подтверждён; **Блок 3**: cron 90 мин (`90a786702564`) + `--notify` в run_e2e + build_run_summary; верификационный прогон cron ok (отчёт 18-29, сводка отправлена); фиксы: dedup OSError≠corrupt (save отклоняется), pending-очередь пишется из run_e2e, dead_urls восстановлен (134 URL), шаг 0 materialize в cron-промпте.
 
 ### Следующие шаги
 1. Верификация первого планового прогона cron (результат живого прогона).

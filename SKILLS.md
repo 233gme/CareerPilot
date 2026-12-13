@@ -446,3 +446,5 @@ uv pip install -e .
 - Скрипт сам пишет отчёт `Jobs/YYYY-MM-DD/HH-MM.md` и сам отправляет сводку в Telegram (`--notify`; `reporting.build_run_summary`).
 - При сбое любого шага агент отправляет `CareerPilot cron error: <причина>` через `notify`.
 - Управление: `cronjob_manage` list → pause/resume/run/remove (id не угадывать, сначала list).
+- **iCloud dataless-риск**: vault-файлы могут быть dataless-стабами → `OSError: Resource deadlock avoided` при чтении. Шаг 0 прогона: `brctl download "<vault>/Config"`. Ручной прогон: тот же brctl перед стартом.
+- **dedup и чтение**: `OSError` при чтении ≠ повреждение — файл НЕ переименовывается, `save()` отклоняется (история сохраняется); `JSONDecodeError` → `.bak` + свежее состояние. История dead_urls восстановлена union'ом cur+bak (134 URL, 2026-12-13).

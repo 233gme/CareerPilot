@@ -19,7 +19,7 @@ import sys
 from datetime import datetime
 
 from dedup import DedupStore
-from filtering import filter_job
+from filtering import PendingStore, filter_job
 from lmstudio import LMStudioClient
 from reporting import ReportJob, build_run_summary, write_run_report
 
@@ -62,6 +62,7 @@ async def main() -> int:
     sources = await fetch_all(args.query, args.limit)
 
     store = DedupStore()
+    pending_store = PendingStore()
     client = LMStudioClient()
     report_items: list[ReportJob] = []
     summary: dict[str, dict[str, int]] = {}
@@ -80,6 +81,8 @@ async def main() -> int:
             decision = filter_job(job, source=source, match_client=client)
             status = decision.status.value
             counts[status] = counts.get(status, 0) + 1
+            if status == "pending":
+                pending_store.add(job, source, decision.stage, decision.reasons)
             item = ReportJob.from_decision(decision.to_dict(), job)
             if item is not None:
                 report_items.append(item)

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -53,6 +54,7 @@ class DedupStore:
         self._urls: list[str] = []
         self._seen: set[str] = set()
         self._last_search: str | None = None
+        self._read_failed = False
         self._load()
 
     # --- lifecycle -----------------------------------------------------
@@ -66,16 +68,34 @@ class DedupStore:
             self._urls = urls
             self._seen = {normalize_url(u) for u in urls}
             self._last_search = raw.get("last_search")
-        except (json.JSONDecodeError, OSError):
-            # Corrupt file: keep a backup, start fresh.
+        except json.JSONDecodeError:
+            # Genuinely corrupt file: keep a backup, start fresh.
             try:
                 self.path.rename(self.path.with_suffix(".json.bak"))
             except OSError:
                 pass
             self._urls, self._seen, self._last_search = [], set(), None
+        except OSError as exc:
+            # Transient read failure (e.g. iCloud dataless stub): the file may
+            # be perfectly fine. Keep it untouched, start empty in memory and
+            # refuse to save over it — history must not be destroyed by a
+            # unreadable stub.
+            self._read_failed = True
+            self._urls, self._seen, self._last_search = [], set(), None
+            print(
+                f"warning: dedup: cannot read {self.path} ({exc}); "
+                "history preserved, save disabled for this process",
+                file=sys.stderr,
+            )
 
     def save(self) -> None:
         """Atomic write: tmp file in the same dir + os.replace."""
+        if self._read_failed:
+            print(
+                f"warning: dedup: refusing to overwrite unreadable {self.path}",
+                file=sys.stderr,
+            )
+            return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         payload = {
             "last_search": datetime.now(timezone.utc).isoformat(timespec="seconds"),
