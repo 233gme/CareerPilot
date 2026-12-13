@@ -34,16 +34,23 @@ fetch (4 источника)
 ## Структура (uv workspace)
 
 ```
-packages/
-  shared-browser/  единый CDP-клиент Opera + cloudflare guard
-  dedup/           дедупликация URL (dead_urls.json)
-  lmstudio/        клиент LM Studio API (Bonsai 27B)
-  filtering/       hard filters (MD) + Match (Bonsai)
-  reporting/       отчёты прогонов + сводка для Telegram
-  notify/          send_telegram (креды через env, fallback ~/.hermes/.env)
-  upwork-mcp/      тулы Upwork (:8931) + proposals + classify_client_messages
-  linkedin-mcp/    тулы LinkedIn (:8932)
-scripts/run_e2e.py  E2E-оркестратор прогона
+CareerPilot/
+├── pyproject.toml              ← workspace (общий .venv)
+├── scripts/
+│   └── run_e2e.py              ← E2E-оркестратор прогона
+├── packages/
+│   ├── shared-browser/         ← общий CDP-клиент (Opera) + cloudflare guard
+│   ├── dedup/                  ← дедупликация URL (dead_urls.json)
+│   ├── lmstudio/               ← клиент LM Studio API (Bonsai 27B)
+│   ├── filtering/              ← многоуровневая фильтрация (MD hard filters + Match)
+│   ├── reporting/              ← отчёты cron-прогонов (Jobs/YYYY-MM-DD/HH-MM.md)
+│   ├── notify/                 ← Telegram-уведомления
+│   ├── upwork-mcp/             ← upwork MCP-сервер (:8931)
+│   └── linkedin-mcp/           ← linkedin MCP-сервер (:8932)
+├── IDEA.md                     ← план и архитектура (вне git)
+├── STATUS.md
+├── SKILLS.md
+└── README.md
 ```
 
 Документация: `STATUS.md` — текущее состояние; `SKILLS.md` — runbook (CF-guard,
