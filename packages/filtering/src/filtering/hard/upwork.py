@@ -47,7 +47,8 @@ class UpworkHardFilter(HardFilter):
 
         # 3/4. Budget — Hourly / Fixed Price
         budget = str(job.get("budget") or "").lower()
-        if budget == "fixed" or job.get("fixed_amount") is not None:
+        budget_type = job.get("budget_type")
+        if budget_type == "fixed" or budget == "fixed" or job.get("fixed_amount") is not None:
             results.append(passed("budget", "fixed-price: amount never skipped"))
         else:
             hourly_range = job.get("hourly_range") or {}

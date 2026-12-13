@@ -32,6 +32,33 @@ class JobDetailsParams(BaseModel):
     job_url: str = Field(description="Full Upwork job URL or job ID")
 
 
+def parse_budget(text: str) -> dict:
+    """Parse an Upwork budget string into structured fields (D6 fix, 2026-12-12).
+
+    'Hourly: $10-$40'  -> {'budget_type': 'hourly', 'hourly_range': {'min': 10.0, 'max': 40.0}}
+    'Hourly: $30'      -> {'budget_type': 'hourly', 'hourly_range': {'min': 30.0, 'max': 30.0}}
+    'Fixed: $500'      -> {'budget_type': 'fixed', 'fixed_amount': 500.0}
+    'Fixed-price'      -> {'budget_type': 'fixed', 'fixed_amount': None}
+    Unrecognised/empty -> {} (caller keeps raw text only)
+    """
+    if not text:
+        return {}
+    low = text.lower()
+    amounts = [float(m.replace(",", "")) for m in re.findall(r"\$([\d,]+(?:\.\d+)?)", text)]
+    if "fixed" in low:
+        return {"budget_type": "fixed", "fixed_amount": amounts[0] if amounts else None}
+    if "hourly" in low or "/hr" in low or "/hour" in low:
+        if len(amounts) >= 2:
+            return {
+                "budget_type": "hourly",
+                "hourly_range": {"min": min(amounts[0], amounts[1]), "max": max(amounts[0], amounts[1])},
+            }
+        if amounts:
+            return {"budget_type": "hourly", "hourly_range": {"min": amounts[0], "max": amounts[0]}}
+        return {"budget_type": "hourly"}
+    return {}
+
+
 async def search_jobs(params: JobSearchParams) -> list[dict]:
     """Search for jobs on Upwork matching the specified criteria.
 
@@ -105,6 +132,9 @@ async def search_jobs(params: JobSearchParams) -> list[dict]:
                     text = await el.text_content()
                     if text and ("$" in text or "hourly" in text.lower() or "fixed" in text.lower()):
                         job["budget"] = text.strip()
+                        # D6 fix (2026-12-12): structured budget fields for the
+                        # filtering contract (hourly_range / fixed_amount)
+                        job.update(parse_budget(text.strip()))
                         break
                 if "budget" in job:
                     break
@@ -157,8 +187,17 @@ async def get_job_details(params: JobDetailsParams) -> dict:
     if ssrf_error:
         return {"error": ssrf_error["error"], "code": ssrf_error["code"]}
 
-    await page.goto(url, wait_until="networkidle")
-    await asyncio.sleep(3)
+    # D7 fix (2026-12-12): Upwork job pages are heavy/lazy — networkidle may
+    # never fire (30s timeout in E2E pre-flight). Use domcontentloaded + an
+    # explicit content wait instead.
+    await page.goto(url, wait_until="domcontentloaded", timeout=60000)
+    try:
+        await page.wait_for_selector(
+            "h1, h2, [data-test='description'], section", timeout=15000
+        )
+    except Exception:
+        pass  # fall through to sleep-based wait; parsers tolerate partial render
+    await asyncio.sleep(2)
     
     # Cloudflare detection
     cf_error = await check_cloudflare(page)
