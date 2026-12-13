@@ -55,4 +55,5 @@ testpaths = [
     "packages/lmstudio/tests",
     "packages/filtering/tests",
     "packages/reporting/tests",
+    "packages/notify/tests",
 ]
