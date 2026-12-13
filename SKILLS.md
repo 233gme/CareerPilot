@@ -427,3 +427,14 @@ uv pip install -e .
 
 ### Для cron-задач (когда cron будет реализован)
 Текст cron-задачи обязан явно содержать: «прочитай Config/prompts/sys_prompt.md и user_prompt.md, заполни плейсхолдеры, сформируй письмо для Pass-вакансий, прогони write-like-human, передай черновики пользователю». Автоскиллов для этого недостаточно (эвристика загрузки скиллов не гарантирована).
+
+## 10. Cloudflare-верификация и уведомления (правило 2026-12-12)
+
+Единый алгоритм для ВСЕХ платформ (Upwork, LinkedIn, RemoteOK, WWR):
+
+1. Детект challenge: `shared_browser.cloudflare.is_cloudflare()` (код `cloudflare`/`bot_challenge` в результате тула) или `is_cloudflare_html()` для urllib-фетчей (HTTP 403/503 + маркеры challenge в теле).
+2. При детекте: уведомление в Telegram (`packages/notify`, env `CAREERPILOT_TG_BOT_TOKEN` / `CAREERPILOT_TG_CHAT_ID`; без конфига — warning в stderr, пайплайн не падает).
+3. Ретрай дважды в пределах 5 минут (`CF_RETRY_WAITS_S = (90, 120)`).
+4. Если challenge не снят — вернуть результат-challenge и идти дальше (источник помечается как непройденный, пайплайн не блокируется).
+
+Реализация: `shared_browser.cloudflare.with_cloudflare_retry(factory, source)`; обёртки навешаны на все публичные тулы платформ (`*_impl` + wrapper). Не дублировать логику ретрая/уведомлений в платформенных модулях.

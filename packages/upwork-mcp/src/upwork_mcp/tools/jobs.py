@@ -4,6 +4,7 @@ import re
 import asyncio
 import urllib.parse
 from pydantic import BaseModel, Field
+from shared_browser.cloudflare import with_cloudflare_retry
 from ..browser.client import get_browser
 from .utils import (
     extract_jsonld,
@@ -99,7 +100,7 @@ def parse_proposals_tier(text: str) -> dict | None:
     return None
 
 
-async def search_jobs(params: JobSearchParams) -> list[dict]:
+async def _search_jobs_impl(params: JobSearchParams) -> list[dict]:
     """Search for jobs on Upwork matching the specified criteria.
 
     Returns a list of job summaries with title, budget, and URL.
@@ -233,7 +234,7 @@ async def search_jobs(params: JobSearchParams) -> list[dict]:
     return jobs
 
 
-async def get_job_details(params: JobDetailsParams) -> dict:
+async def _get_job_details_impl(params: JobDetailsParams) -> dict:
     """Get detailed information about a specific Upwork job posting.
 
     Returns comprehensive job details including description, client history,
@@ -355,7 +356,7 @@ async def get_job_details(params: JobDetailsParams) -> dict:
     return job
 
 
-async def list_job_links(params: JobSearchParams) -> list[dict]:
+async def _list_job_links_impl(params: JobSearchParams) -> list[dict]:
     """Extract job links from Upwork search results (listing mode).
     
     Returns list of {title, url} dicts without full details.
@@ -388,3 +389,28 @@ async def list_job_links(params: JobSearchParams) -> list[dict]:
     
     # Extract job links
     return await extract_job_links(page, limit=params.limit)
+
+
+# ============================================================================
+# Public tool wrappers — unified Cloudflare guard (workflow rule 2026-12-12):
+# notify via Telegram + retry twice within 5 minutes + move on if not cleared.
+# Same algorithm for every platform (shared_browser.cloudflare).
+# ============================================================================
+
+
+async def search_jobs(params: JobSearchParams) -> list[dict]:
+    return await with_cloudflare_retry(
+        lambda: _search_jobs_impl(params), source="upwork"
+    )
+
+
+async def get_job_details(params: JobDetailsParams) -> dict:
+    return await with_cloudflare_retry(
+        lambda: _get_job_details_impl(params), source="upwork"
+    )
+
+
+async def list_job_links(params: JobSearchParams) -> list[dict]:
+    return await with_cloudflare_retry(
+        lambda: _list_job_links_impl(params), source="upwork"
+    )

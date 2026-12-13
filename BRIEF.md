@@ -15,6 +15,7 @@ live-прогоны — по скиллу `live-e2e-runs` (пре-флайт к�
 | 5 | **D1** — LinkedIn-парсер: обёртка `base-search-card` + URL из `base-card__full-link` + селекторы location/time | код | ✅ live: 5 вакансий с title/company/location/country/time/url |
 | 6 | **D2b** — маппинг полей LinkedIn-фильтра + стратегия work_type | решение B1/B2/B3 | ✅ маппинг в D1; формат отсутствует → Unknown→Pending; правило employment type НЕ вводится (решение 2026-12-12) |
 | 7 | **D4** — WWR location пуст: исследование RSS на region; если нет — правка MD | код или правка MD | ✅ region есть в RSS → парсер берёт его (+RFC822 pubDate); правка MD не нужна |
+| 12 | **CF-guard** — единый алгоритм для всех платформ: Telegram-уведомление + 2 ретрая ≤5 мин + идти дальше | код | ✅ пакет notify + shared_browser.cloudflare + обёртки на всех тулах; 8 тестов |
 
 ## Блок 2 — Прогон и верификация
 
@@ -52,3 +53,4 @@ live-прогоны — по скиллу `live-e2e-runs` (пре-флайт к�
 - 2026-12-12: проверка B1 — гостевой API LinkedIn игнорирует фасеты f_WT и f_JT (наборы совпадают с nofacet; работают только keywords/f_TPR); карточки не содержат work format / employment type; правила Full-time/Contract в LINKEDIN.md/MATCH_FILTER.md НЕТ — premise B1 подтвердилась ошибочной, требуется новое решение по work format (см. вопрос пользователю).
 - 2026-12-12: #6 (D2b) — решение пользователя: отсутствующий work format → Unknown → Pending (правка linkedin.py + тест); правило employment type НЕ вводится. 73 passed.
 - 2026-12-12: #7 (D4) — в RSS WWR есть <region> («Anywhere in the World»): _parse_wwr берёт его в location (фолбэк — description); pubDate RFC822 добавлен в parse_relative_days; 6 тестов ✅; live-фид отдаёт region. Блок 1 закрыт полностью.
+- 2026-12-12: #12 (CF-guard) — правило пользователя: при Cloudflare-верификации (любая платформа) → Telegram-уведомление → 2 ретрая в пределах 5 мин → идти дальше. Пакет notify (env CAREERPILOT_TG_*), shared_browser.cloudflare.with_cloudflare_retry, обёртки на search/details/list_links (upwork), search/paginated/details (linkedin), fetch (remoteok/wwr). 8 тестов guard + 3 notify. Правило в SKILLS.md §10.

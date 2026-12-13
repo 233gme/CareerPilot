@@ -30,11 +30,13 @@ members = [
     "packages/lmstudio",
     "packages/filtering",
     "packages/reporting",
+    "packages/notify",
 ]
 
 [tool.uv.sources]
 shared-browser = { workspace = true }
 upwork-mcp = { workspace = true }
+notify = { workspace = true }
 linkedin-mcp = { workspace = true }
 dedup = { workspace = true }
 lmstudio = { workspace = true }

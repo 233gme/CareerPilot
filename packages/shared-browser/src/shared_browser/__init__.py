@@ -8,6 +8,7 @@ from .client import (
     is_browser_running,
     start_browser,
 )
+from .cloudflare import CF_RETRY_WAITS_S, is_cloudflare, is_cloudflare_html, with_cloudflare_retry
 
 __all__ = [
     "SharedBrowser",
@@ -16,4 +17,8 @@ __all__ = [
     "find_browser",
     "is_browser_running",
     "start_browser",
+    "CF_RETRY_WAITS_S",
+    "is_cloudflare",
+    "is_cloudflare_html",
+    "with_cloudflare_retry",
 ]

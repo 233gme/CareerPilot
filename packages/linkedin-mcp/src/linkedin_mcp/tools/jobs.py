@@ -4,6 +4,7 @@ import re
 import asyncio
 from typing import Any
 from pydantic import BaseModel, Field
+from shared_browser.cloudflare import with_cloudflare_retry
 from ..browser.client import get_browser
 
 
@@ -54,7 +55,7 @@ class JobSummary(BaseModel):
     applies: int | None = None
 
 
-async def search_jobs(params: JobSearchParams) -> list[dict]:
+async def _search_jobs_impl(params: JobSearchParams) -> list[dict]:
     """Search for jobs on LinkedIn.
 
     Uses LinkedIn's guest API endpoint via the browser session.
@@ -93,7 +94,7 @@ async def search_jobs(params: JobSearchParams) -> list[dict]:
     return [job.model_dump() for job in jobs]
 
 
-async def get_job_details(params: JobDetailsParams) -> dict:
+async def _get_job_details_impl(params: JobDetailsParams) -> dict:
     """Get detailed information about a specific LinkedIn job posting."""
     browser = get_browser()
     page = await browser.get_page()
@@ -301,7 +302,7 @@ def _parse_html(html: str, limit: int) -> list[JobSummary]:
 
 
 # Pagination helper for the guest API
-async def search_jobs_paginated(params: JobSearchParams) -> list[dict]:
+async def _search_jobs_paginated_impl(params: JobSearchParams) -> list[dict]:
     """Search jobs with pagination support.
 
     LinkedIn guest API returns 10 jobs per request.
@@ -364,6 +365,31 @@ async def search_jobs_paginated(params: JobSearchParams) -> list[dict]:
     return [job.model_dump() for job in all_jobs]
 
 
-# Module-level instances
+# ============================================================================
+# Public tool wrappers — unified Cloudflare guard (workflow rule 2026-12-12):
+# notify via Telegram + retry twice within 5 minutes + move on if not cleared.
+# Same algorithm for every platform (shared_browser.cloudflare).
+# ============================================================================
+
+
+async def search_jobs(params: JobSearchParams) -> list[dict]:
+    return await with_cloudflare_retry(
+        lambda: _search_jobs_impl(params), source="linkedin"
+    )
+
+
+async def get_job_details(params: JobDetailsParams) -> dict:
+    return await with_cloudflare_retry(
+        lambda: _get_job_details_impl(params), source="linkedin"
+    )
+
+
+async def search_jobs_paginated(params: JobSearchParams) -> list[dict]:
+    return await with_cloudflare_retry(
+        lambda: _search_jobs_paginated_impl(params), source="linkedin"
+    )
+
+
+# Module-level instances (after wrappers, so they point at the guarded versions)
 default_search_jobs = search_jobs
 default_get_job_details = get_job_details

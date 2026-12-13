@@ -11,8 +11,9 @@ import ssl
 import xml.etree.ElementTree as ET
 from typing import Any
 from urllib.request import urlopen, Request
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 
+from shared_browser.cloudflare import is_cloudflare_html, with_cloudflare_retry
 from .utils import validate_url
 
 # SSL context that skips verification (for local/controlled environments)
@@ -28,7 +29,7 @@ SSL_CONTEXT.verify_mode = ssl.CERT_NONE
 REMOTEOK_API = "https://remoteok.com/api"
 
 
-async def fetch_remoteok(limit: int = 50, tags: list[str] | None = None) -> list[dict]:
+async def _fetch_remoteok_impl(limit: int = 50, tags: list[str] | None = None) -> list[dict]:
     """Fetch jobs from RemoteOK public API.
     
     Args:
@@ -85,6 +86,10 @@ async def fetch_remoteok(limit: int = 50, tags: list[str] | None = None) -> list
         
         return results
         
+    except HTTPError as e:
+        if e.code in (403, 503):
+            return [{'error': f'RemoteOK Cloudflare/HTTP {e.code}', 'code': 'cloudflare'}]
+        return [{'error': f'RemoteOK fetch failed: {str(e)}'}]
     except Exception as e:
         return [{'error': f'RemoteOK fetch failed: {str(e)}'}]
 
@@ -96,7 +101,7 @@ async def fetch_remoteok(limit: int = 50, tags: list[str] | None = None) -> list
 WWR_RSS = "https://weworkremotely.com/remote-jobs.rss"
 
 
-async def fetch_weworkremotely(limit: int = 50, category: str | None = None) -> list[dict]:
+async def _fetch_weworkremotely_impl(limit: int = 50, category: str | None = None) -> list[dict]:
     """Fetch jobs from We Work Remotely RSS feed.
     
     Args:
@@ -110,8 +115,15 @@ async def fetch_weworkremotely(limit: int = 50, category: str | None = None) -> 
         req = Request(WWR_RSS, headers={"User-Agent": "HR-Agent/1.0"})
         with urlopen(req, timeout=30, context=SSL_CONTEXT) as resp:
             xml_text = resp.read().decode()
+    except HTTPError as e:
+        if e.code in (403, 503):
+            return [{'error': f'WWR Cloudflare/HTTP {e.code}', 'code': 'cloudflare'}]
+        return []
     except Exception:
         return []
+
+    if is_cloudflare_html(xml_text):
+        return [{'error': 'WWR Cloudflare challenge page', 'code': 'cloudflare'}]
 
     return _parse_wwr(xml_text, limit, category)
 
@@ -230,3 +242,22 @@ def filter_fetched_jobs(jobs: list[dict], source: str) -> list[dict]:
             PendingStore().add(job, source, decision.stage, decision.reasons)
         decisions.append(decision.to_dict())
     return decisions
+
+
+# ============================================================================
+# Public fetch wrappers — unified Cloudflare guard (workflow rule 2026-12-12):
+# notify via Telegram + retry twice within 5 minutes + move on if not cleared.
+# Same algorithm for every platform (shared_browser.cloudflare).
+# ============================================================================
+
+
+async def fetch_remoteok(limit: int = 50, tags: list[str] | None = None) -> list[dict]:
+    return await with_cloudflare_retry(
+        lambda: _fetch_remoteok_impl(limit, tags), source="remoteok"
+    )
+
+
+async def fetch_weworkremotely(limit: int = 50, category: str | None = None) -> list[dict]:
+    return await with_cloudflare_retry(
+        lambda: _fetch_weworkremotely_impl(limit, category), source="weworkremotely"
+    )
