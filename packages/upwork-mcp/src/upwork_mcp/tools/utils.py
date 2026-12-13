@@ -85,6 +85,12 @@ CLOUDFLARE_TITLES = {
     'blocked',
     'error 1020',
     'error 1015',
+    # Localized challenge titles (Upwork serves RU locale depending on
+    # browser/OS language; observed live 2026-12-12: 'Один момент…')
+    'один момент',
+    'внимание требуется',
+    'доступ запрещен',
+    'checking your browser',
 }
 
 
