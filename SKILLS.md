@@ -437,4 +437,12 @@ uv pip install -e .
 3. Ретрай дважды в пределах 5 минут (`CF_RETRY_WAITS_S = (90, 120)`).
 4. Если challenge не снят — вернуть результат-challenge и идти дальше (источник помечается как непройденный, пайплайн не блокируется).
 
-Реализация: `shared_browser.cloudflare.with_cloudflare_retry(factory, source)`; обёртки навешаны на все публичные тулы платформ (`*_impl` + wrapper). Не дублировать логику ретрая/уведомлений в платформенных модулях.
+Реализация: `shared_browser.cloudflare.with_cloudflare_retry(factory, source)`; обёртки навешаны на все публичные тулы платформ (`*_impl` + wrapper). Не дублировать логику ретрая/уведомлений в платформенных модулах.
+
+## 11. Плановый прогон (Блок 3, 2026-12-13)
+
+- Hermes cronjob `90a786702564` «CareerPilot E2E run (90m)»: schedule `every 90m` (решение пользователя 2026-12-13: не 30 мин, а 1 ч 30 мин — согласуется с правилом свежести Upwork <2ч), workdir — репо, deliver local, catch_up true.
+- Порядок внутри прогона: проверка Opera CDP :9222 → проверка/загрузка Bonsai (`lms ps`; если не загружена: `lms load` + прогрев-вызов + sleep 180 — LM Studio выгружает модель по idle-TTL ~1ч, поэтому прогрев нужен каждый прогон) → запрос из `Config/settings.md` «Query-паттерны» (индекс = час суток mod длина списка) → `uv run python scripts/run_e2e.py --limit 10 --notify --query ...`.
+- Скрипт сам пишет отчёт `Jobs/YYYY-MM-DD/HH-MM.md` и сам отправляет сводку в Telegram (`--notify`; `reporting.build_run_summary`).
+- При сбое любого шага агент отправляет `CareerPilot cron error: <причина>` через `notify`.
+- Управление: `cronjob_manage` list → pause/resume/run/remove (id не угадывать, сначала list).

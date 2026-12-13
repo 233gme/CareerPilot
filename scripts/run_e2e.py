@@ -21,7 +21,7 @@ from datetime import datetime
 from dedup import DedupStore
 from filtering import filter_job
 from lmstudio import LMStudioClient
-from reporting import ReportJob, write_run_report
+from reporting import ReportJob, build_run_summary, write_run_report
 
 
 async def fetch_all(query: str, limit: int) -> dict[str, list[dict]]:
@@ -51,6 +51,11 @@ async def main() -> int:
     parser = argparse.ArgumentParser(description="CareerPilot E2E run")
     parser.add_argument("--limit", type=int, default=5, help="jobs per browser source")
     parser.add_argument("--query", default="React", help="search query")
+    parser.add_argument(
+        "--notify",
+        action="store_true",
+        help="send Telegram summary of the run after writing the report",
+    )
     args = parser.parse_args()
 
     started_at = datetime.now()
@@ -96,6 +101,15 @@ async def main() -> int:
         print(f"  {source}: {counts}")
     print(f"  report: {report_path}")
     print(f"  passed into report: {len(report_items)}")
+
+    if args.notify:
+        from notify import send_telegram
+
+        text = build_run_summary(
+            summary, report_items, str(report_path), started_at, query=args.query
+        )
+        ok = send_telegram(text)
+        print(f"  notify: {'sent' if ok else 'FAILED'}")
     return 0
 
 

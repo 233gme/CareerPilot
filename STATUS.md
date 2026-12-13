@@ -55,6 +55,11 @@
 ### 8. Тесты
 - Suite: **133 passed**; 2 failed + 3 errors — env-зависимые (Opera CDP :9222 / LLM :18434), не регрессии.
 
+### 9. Плановый прогон (Блок 3)
+- Hermes cronjob `90a786702564` «CareerPilot E2E run (90m)»: интервал **90 мин** (решение пользователя 2026-12-13), workdir — репо, deliver local, catch_up.
+- Внутри прогона: проверка Opera CDP → прогрев Bonsai (idle-TTL ~1ч ⇒ загрузка каждый прогон) → запрос из Query-паттернов settings.md (ротация по часу) → `scripts/run_e2e.py --limit 10 --notify`.
+- Скрипт пишет отчёт и шлёт сводку в Telegram (`reporting.build_run_summary`); при сбое — уведомление «CareerPilot cron error». Runbook: SKILLS.md §11.
+
 ---
 
 ## ⚠️ Ограничения
@@ -69,8 +74,8 @@
 
 ## ❌ Не сделано
 
-### Блок 3 (следующий)
-1. **Cron 30 min** — циклический прогон (`scripts/run_e2e.py` по расписанию) + Telegram-уведомление о результате прогона.
+### Блок 3 (закрыт 2026-12-13)
+1. ~~**Cron 30 min**~~ — ✅ заменён на 90 мин: Hermes cronjob `90a786702564` + `run_e2e.py --notify`; верификация живым прогоном.
 
 ### По дизайну (не баги)
 2. **Генерация cover letter** — Hermes Agent + Qwen3.6 по канону `Config/prompts/` (плейсхолдеры `{{...}}` заполняет агент); write-like-human обязателен; отправку выполняет человек.
@@ -85,17 +90,17 @@
 
 ## 📍 Текущая точка (2026-12-13)
 
-**Прототип с подтверждённым E2E.** Все источники собираются, фильтрация и отчёты работают end-to-end; Bonsai верифицирован live (клиент + Match + §6.4); CF-guard и уведомления работают. Остался автоматический запуск по расписанию (Блок 3).
+**Прототип с подтверждённым E2E и плановым прогоном.** Все источники собираются, фильтрация и отчёты работают end-to-end; Bonsai верифицирован live; CF-guard и уведомления работают; cron 90 мин создан и проверен живым прогоном.
 
 ### Хроника ключевых событий
 - 2026-12-09: переименование HR_Automatisation → CareerPilot; orphan-коммит `9e5fc2d`; пакет `dedup`.
 - 2026-12-10: пакет `filtering` (MD hard filters + Match); Cover letter workflow (промпты в Obsidian); проверка памяти пройдена; Apple Reminders исключены.
 - 2026-12-12: Блок 1 — D7 (details), D5 (client-поля), D6 (structured budget), D2a (ISO dates), D1 (guest-API парсер), D2b (absent format → Unknown), D4 (WWR region); CF-guard + `notify` (единый алгоритм, решение пользователя).
-- 2026-12-13: soft-block эвристика; fallback кредов notify; E2E-прогон (`run_e2e.py`, отчёт 16-40); retry-очередь очищена; Match-верификация на живых WWR; §6.4 (`classify_client_messages`); живой тест Bonsai по схеме прогрева; Telegram-канал подтверждён.
+- 2026-12-13: soft-block эвристика; fallback кредов notify; E2E-прогон (`run_e2e.py`, отчёт 16-40); retry-очередь очищена; Match-верификация на живых WWR; §6.4 (`classify_client_messages`); живой тест Bonsai по схеме прогрева; Telegram-канал подтверждён; **Блок 3**: cron 90 мин (`90a786702564`) + `--notify` в run_e2e + build_run_summary.
 
 ### Следующие шаги
-1. **Блок 3**: cron 30 min + уведомление о результате прогона (run_e2e → отчёт → notify).
-2. По желанию: фикстуры для env-тестов (skip при отсутствии Opera/LLM), демо-запуск MCP-серверов.
+1. Верификация первого планового прогона cron (результат живого прогона).
+2. По желанию: cover letter workflow внутри cron-прогона (инструкция читать промпты — SKILLS.md §9), фикстуры для env-тестов, демо-запуск MCP-серверов.
 
 ---
 
