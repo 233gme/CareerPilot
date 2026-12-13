@@ -225,7 +225,7 @@
 - Доступ только у владельца (`TELEGRAM_ALLOWED_USERS=<REDACTED>`).
 - Аватар бота заменён через Bot API `setMyProfilePhoto` (проверено: `ok: true`).
 - Старый бот `@telegram_bot` (с опечаткой в имени) удалён.
-- **Отправка уведомлений НЕ настроена:** `TELEGRAM_HOME_CHANNEL` / `TELEGRAM_CRON_THREAD_ID` закомментированы в `.env`, cron-задач на рассылку вакансий нет.
+- **Отправка уведомлений настроена частично (2026-12-09):** креды `CAREERPILOT_TG_BOT_TOKEN` / `CAREERPILOT_TG_CHAT_ID` добавлены в `~/.hermes/.env` (токен = `TELEGRAM_BOT_TOKEN`, chat_id = <REDACTED>); live-тест пакета `notify` — `sent: True`. Осталось: перезапуск gateway (запущенный процесс не видит новые env), cron-задачи на рассылку вакансий не созданы.
 - Режим топиков (`/topic`) не включён: у бота `has_topics_enabled: False` — требуется включить Threads Settings в BotFather.
 - Рабочая папка gateway-сессий: `terminal.cwd = /Users/<me>/I` (все проекты видны агенту).
 

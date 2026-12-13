@@ -231,6 +231,17 @@ async def _search_jobs_impl(params: JobSearchParams) -> list[dict]:
         except Exception:
             continue
 
+    if not jobs:
+        # Soft-block heuristic (user decision 2026-12-13): a live Upwork
+        # search returning zero cards is suspicious (soft-block without CF
+        # markers); surface it as a block marker so the guard notifies via
+        # Telegram and retries like a challenge.
+        return [
+            {
+                "error": "Upwork returned 0 cards on a live search (suspected soft-block)",
+                "code": "soft_block",
+            }
+        ]
     return jobs
 
 

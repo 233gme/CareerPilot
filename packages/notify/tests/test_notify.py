@@ -9,8 +9,20 @@ import notify
 def test_missing_config_returns_false(monkeypatch, capsys):
     monkeypatch.delenv("CAREERPILOT_TG_BOT_TOKEN", raising=False)
     monkeypatch.delenv("CAREERPILOT_TG_CHAT_ID", raising=False)
+    monkeypatch.setenv("HOME", "/nonexistent-home")
     assert notify.send_telegram("hello") is False
     assert "not set" in capsys.readouterr().err
+
+
+def test_hermes_env_fallback(monkeypatch, tmp_path):
+    # Credentials may live in ~/.hermes/.env (user's convention, 2026-12-13)
+    monkeypatch.delenv("CAREERPILOT_TG_BOT_TOKEN", raising=False)
+    monkeypatch.delenv("CAREERPILOT_TG_CHAT_ID", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    hermes_env = tmp_path / ".hermes" / ".env"
+    hermes_env.parent.mkdir()
+    hermes_env.write_text("CAREERPILOT_TG_BOT_TOKEN=tok\nCAREERPILOT_TG_CHAT_ID=42\n")
+    assert notify._config() == ("tok", "42")
 
 
 def test_send_posts_payload(monkeypatch):

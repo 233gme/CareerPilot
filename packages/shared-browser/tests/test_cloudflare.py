@@ -14,6 +14,7 @@ def test_is_cloudflare_detects_codes():
     assert cf.is_cloudflare(CF_DICT) is True
     assert cf.is_cloudflare({"code": "cloudflare"}) is True
     assert cf.is_cloudflare(CF_LIST) is True
+    assert cf.is_cloudflare({"code": "soft_block"}) is True  # empty-listing heuristic
     assert cf.is_cloudflare(OK_LIST) is False
     assert cf.is_cloudflare({"title": "x"}) is False
     assert cf.is_cloudflare([]) is False

@@ -24,8 +24,28 @@ def _config() -> tuple[str, str] | None:
     token = os.environ.get(BOT_TOKEN_ENV, "").strip()
     chat_id = os.environ.get(CHAT_ID_ENV, "").strip()
     if not token or not chat_id:
+        token, chat_id = _from_hermes_env()
+    if not token or not chat_id:
         return None
     return token, chat_id
+
+
+def _from_hermes_env() -> tuple[str, str]:
+    """Fallback: read CAREERPILOT_TG_* from ~/.hermes/.env (where the user
+    keeps the credentials). Dependency-free KEY=*** parse."""
+    path = os.path.expanduser("~/.hermes/.env")
+    values: dict[str, str] = {}
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, _, value = line.partition("=")
+                values[key.strip()] = value.strip().strip('"').strip("'")
+    except OSError:
+        return "", ""
+    return values.get(BOT_TOKEN_ENV, ""), values.get(CHAT_ID_ENV, "")
 
 
 def send_telegram(text: str, timeout: int = 10) -> bool:

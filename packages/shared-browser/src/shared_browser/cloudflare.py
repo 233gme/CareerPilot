@@ -20,8 +20,9 @@ from notify import send_telegram
 # Two retries inside a five-minute window (90 + 120 = 210s < 300s).
 CF_RETRY_WAITS_S = (90, 120)
 
-# Codes used by platform detectors (upwork utils.py uses 'bot_challenge').
-CF_CODES = frozenset({"cloudflare", "bot_challenge"})
+# Codes used by platform detectors (upwork utils.py uses 'bot_challenge';
+# 'soft_block' = empty listing on a live search, user decision 2026-12-13)
+CF_CODES = frozenset({"cloudflare", "bot_challenge", "soft_block"})
 
 
 def is_cloudflare(result: Any) -> bool:
@@ -54,9 +55,12 @@ async def with_cloudflare_retry(
     if not is_cloudflare(result):
         return result
 
+    first = result[0] if isinstance(result, list) and result else result
+    reason = str(first.get("error") or "") if isinstance(first, dict) else ""
     send_telegram(
-        f"CareerPilot: Cloudflare verification on {source}. "
-        f"Retrying {len(CF_RETRY_WAITS_S)} times within 5 minutes."
+        f"CareerPilot: block/challenge on {source}"
+        + (f": {reason}" if reason else "")
+        + f". Retrying {len(CF_RETRY_WAITS_S)} times within 5 minutes."
     )
     for wait in CF_RETRY_WAITS_S:
         await asyncio.sleep(wait)
