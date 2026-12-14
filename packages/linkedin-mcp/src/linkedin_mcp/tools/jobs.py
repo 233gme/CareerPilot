@@ -2,6 +2,7 @@
 
 import re
 import asyncio
+from html import unescape
 from typing import Any
 from pydantic import BaseModel, Field
 from shared_browser.cloudflare import with_cloudflare_retry
@@ -94,6 +95,71 @@ async def _search_jobs_impl(params: JobSearchParams) -> list[dict]:
     return [job.model_dump() for job in jobs]
 
 
+_DESC_END_MARKERS = (
+    "Show more", "Meet the hiring team", "People you can reach",
+    "Similar jobs", "Seniority level", "Easy Apply", "Show all",
+)
+
+
+def _plain_text(html: str) -> str:
+    """Strip scripts/styles/tags and collapse whitespace."""
+    text = re.sub(r"<script.*?</script>", " ", html, flags=re.S | re.I)
+    text = re.sub(r"<style.*?</style>", " ", text, flags=re.S | re.I)
+    text = re.sub(r"<[^>]+>", " ", text)
+    return re.sub(r"\s+", " ", text)
+
+
+def parse_details_html(html: str, url: str = "") -> dict:
+    """Parse a LinkedIn guest job page into a job dict.
+
+    LinkedIn serves the guest page with obfuscated CSS class names
+    (b9rjxk...), so semantic selectors are unusable. Extraction is
+    anchor-based: <title> tag, aria-label="Company, X", and plain-text
+    sections ("About the job" ... next section marker).
+    """
+    job: dict[str, Any] = {"url": url}
+
+    m = re.search(r"<title>(.*?)</title>", html, re.S)
+    if m:
+        title = unescape(m.group(1)).split(" | ")[0].strip()
+        if title:
+            job["title"] = title
+
+    m = re.search(r'aria-label="Company,\s*([^"]+?)"', html)
+    if m:
+        job["company"] = unescape(m.group(1)).strip().rstrip(".")
+
+    text = _plain_text(html)
+
+    m = re.search(r"((?:Reposted |Posted )?\d+\s*(?:hour|day|week)s?\s*ago)", text, re.I)
+    if m:
+        job["time"] = m.group(1)
+
+    m = re.search(r"((?:Over )?[\d,]+\s*applicants)", text, re.I)
+    if m:
+        job["applicants_text"] = m.group(1)
+
+    head = text.split("About the job")[0]
+    for fmt in ("Remote", "On-site", "Hybrid"):
+        if re.search(rf"\b{fmt}\b", head):
+            job["work_type"] = fmt
+            break
+    for et in ("Full-time", "Part-time", "Contract", "Temporary"):
+        if re.search(rf"\b{et}\b", head):
+            job["employment_type"] = et
+            break
+
+    i = text.find("About the job")
+    if i >= 0:
+        rest = text[i + len("About the job"):]
+        ends = [e for e in (rest.find(mk) for mk in _DESC_END_MARKERS) if e > 0]
+        desc = (rest[: min(ends)] if ends else rest[:8000]).strip()
+        if desc:
+            job["description"] = desc[:8000]
+
+    return job
+
+
 async def _get_job_details_impl(params: JobDetailsParams) -> dict:
     """Get detailed information about a specific LinkedIn job posting."""
     browser = get_browser()
@@ -107,40 +173,8 @@ async def _get_job_details_impl(params: JobDetailsParams) -> dict:
     await page.goto(url, wait_until="domcontentloaded", timeout=15000)
     await asyncio.sleep(3)
 
-    # Extract job details
-    job = {
-        "url": url,
-        "title": await browser.extract_text("h1", ""),
-        "company": await browser.extract_text("a[data-control-name] > h2, .job-details-jobs-card-primary-title", ""),
-    }
-
-    # Full description
-    desc = await browser.extract_text("[data-test-full-description]", "")
-    if not desc:
-        desc = await browser.extract_text(".jobs-box__html-content-rich", "")
-    if desc:
-        job["description"] = desc
-
-    # Additional details
-    criteria_items = await browser.extract_texts("li.description__job-criteria-item")
-    for item in criteria_items:
-        if "Seniority level" in item:
-            job["seniority"] = _extract_value(item)
-        elif "Employment type" in item:
-            job["employment_type"] = _extract_value(item)
-        elif "Job function" in item:
-            job["job_function"] = _extract_value(item)
-        elif "Industries" in item:
-            job["industries"] = _extract_value(item)
-        elif "Applicants" in item:
-            job["applicants"] = _extract_applicants(item)
-
-    # Skills
-    skills = await browser.extract_texts("[data-test-job-required-skills-tag]")
-    if skills:
-        job["skills"] = skills
-
-    return job
+    html = await page.content()
+    return parse_details_html(html, url)
 
 
 def _time_filter(time_posted: str) -> str:
@@ -159,21 +193,6 @@ def _urlencode(params: dict) -> str:
     """Simple URL encoder."""
     from urllib.parse import urlencode
     return urlencode(params)
-
-
-def _extract_value(item: str) -> str:
-    """Extract the value after the colon from a criteria item."""
-    if ":" in item:
-        return item.split(":", 1)[1].strip()
-    return item.strip()
-
-
-def _extract_applicants(text: str) -> int:
-    """Extract number of applicants from text."""
-    match = re.search(r"(\d[\d,]*)\s+applicant", text)
-    if match:
-        return int(match.group(1).replace(",", ""))
-    return None
 
 
 async def _parse_search_page(page, limit: int) -> list[JobSummary]:
