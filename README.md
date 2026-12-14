@@ -1,104 +1,80 @@
 # CareerPilot
 
-Инструмент, который берёт на себя рутину поиска работы: собирает новые вакансии
-с площадок, отсеивает их по критериям кандидата и оставляет только те, на
-которые стоит отвечать. Профиль и правила кандидата лежат отдельно, вне
-репозитория.
+A tool that takes over the routine of a job search: it collects new vacancies from several boards, filters them against the candidate's criteria, and keeps only the ones worth answering. The candidate's profile and rules live separately, outside the repository.
 
-## Какую задачу решает
+## What problem it solves
 
-Поиск работы вручную — это ежедневный конвейер: проверить несколько площадок,
-открыть вакансии по одной, сравнить их со своими критериями (ставка, локация,
-формат, свежесть) и запомнить, куда уже откликнулся. В этой работе мало
-решений и много внимания, а внимание заканчивается быстро: вакансии устаревают
-за сутки, а проверка пяти площадок по очереди съедает час.
+Searching for work by hand is a daily pipeline: check a few boards, open vacancies one by one, compare them against your own criteria (rate, location, format, freshness), and remember where you already applied. There are few decisions in this work and a lot of attention, and attention runs out quickly: vacancies go stale within a day, and checking five boards in sequence eats an hour.
 
-CareerPilot выполняет этот конвейер сам:
+CareerPilot runs this pipeline itself:
 
-1. Собирает вакансии с четырёх источников: Upwork, LinkedIn, RemoteOK и We Work
-   Remotely. Для площадок с защитой от ботов использует браузер, для остальных
-   API и RSS.
-2. Прогоняет их через два фильтра: жёсткие правила (пороги ставки, география,
-   свежесть) из конфигурационных файлов и семантическую оценку соответствия
-   профилю кандидата — её выставляет агент (Qwen) по правилам Match.
-3. Запоминает просмотренные вакансии, чтобы одно и то же объявление не
-   возвращалось в следующем прогоне.
-4. Пишет отчёт с подошедшими вакансиями и отправляет сводку в Telegram.
+1. Collects vacancies from four sources: Upwork, LinkedIn, RemoteOK and We Work Remotely. For boards with bot protection it uses a browser; for the rest, APIs and RSS.
+2. Passes them through two filters: hard rules (rate floors, geography, freshness) from configuration files, and a semantic match score against the candidate profile, judged by the agent (Qwen) following the Match rules.
+3. Remembers vacancies it has seen, so the same posting does not come back in the next run.
+4. Writes a report with the matching vacancies and sends a summary to Telegram.
 
-Всё работает по расписанию. Если площадка блокирует сборщик или оценка
-соответствия не завершена, прогон это фиксирует: вакансия получает статус
-Pending, а человек получает уведомление вместо тишины.
+Everything runs on a schedule. If a board blocks the collector or a match score never lands, the run records it: the vacancy gets Pending status, and the person gets a notification instead of silence.
 
-Решения и пороги живут в конфигурационных файлах, а не в коде и не в голове:
-поменять минимальную ставку или свежесть — правка одного файла, и следующий
-прогон работает по новым правилам. Персональные данные (профиль, резюме,
-контакты) в репозиторий не попадают ни в каком виде.
+Rules and thresholds live in configuration files, not in code and not in someone's head: change the minimum rate or the freshness window and the next run follows the new rules. Personal data (profile, CV, contacts) never enters the repository in any form.
 
-## Источники вакансий
+## Job sources
 
-| Источник | Метод | Особенности |
+| Source | Method | Notes |
 |---|---|---|
-| Upwork | Opera CDP (залогиненная сессия, через VPN) | client-поля, budget, proposals-tier; Fresh <2ч |
-| LinkedIn | Opera CDP (гостевой API, напрямую) | guest-разметка; work format из деталей |
-| RemoteOK | JSON API | локация из фида |
-| We Work Remotely | RSS | локация из `<region>` |
+| Upwork | Opera CDP (logged-in session, through VPN) | client fields, budget, proposals tier; Fresh <2h |
+| LinkedIn | Opera CDP (guest API, direct) | guest markup; work format from job details |
+| RemoteOK | JSON API | location from feed |
+| We Work Remotely | RSS | location from `<region>` |
 
-## Пайплайн
+## Pipeline
 
 ```
-fetch (4 источника)
-  → CF-guard (Cloudflare/bot-challenge/soft-block: уведомление + 2 ретрая ≤5 мин)
+fetch (4 sources)
+  → CF-guard (Cloudflare/bot-challenge/soft-block: notification + 2 retries within 5 min)
   → dedup (dead_urls.json)
-  → Hard Filters (правила из Obsidian Config/Filters/*.md, runtime-парсинг)
-  → Match: агент (Qwen) скорит кандидатов по Config/MATCH_FILTER.md
-    (веса/порог из того же файла; запись — filtering.cli score)
-  → статусы Pass / Skip / Pending
-  → отчёт Jobs/YYYY-MM-DD/HH-MM.md (только Pass, Match 70–100%)
-  → сводка в Telegram (notify)
+  → hard filters (rules from Obsidian Config/Filters/*.md, parsed at runtime)
+  → Match: the agent (Qwen) scores candidates against Config/MATCH_FILTER.md
+    (weights and threshold from that file; recording via filtering.cli score)
+  → statuses Pass / Skip / Pending
+  → report Jobs/YYYY-MM-DD/HH-MM.md (Pass only, Match 70-100%)
+  → Telegram summary (notify)
 ```
 
-Правила фильтрации — единственный источник истины Obsidian-MD-файлы; в Python
-дублей порогов нет. Unknown ≠ passed: недостающие данные → Pending, очередь
-`Config/pending.json`, повтор — `python -m filtering.cli retry`.
+Filtering rules are single-source-of-truth Obsidian MD files; Python holds no duplicate thresholds. Unknown does not mean passed: missing data becomes Pending, the queue lives in `Config/pending.json`, and retry goes through `python -m filtering.cli retry`.
 
-## Структура (uv workspace)
+## Structure (uv workspace)
 
 ```
 CareerPilot/
-├── pyproject.toml              ← workspace (общий .venv)
+├── pyproject.toml              ← workspace (shared .venv)
 ├── scripts/
-│   └── run_e2e.py              ← E2E-оркестратор прогона
+│   └── run_e2e.py              ← E2E orchestrator: fetch and report phases
 ├── packages/
-│   ├── shared-browser/         ← общий CDP-клиент (Opera) + cloudflare guard
-│   ├── dedup/                  ← дедупликация URL (dead_urls.json)
-│   ├── filtering/              ← многоуровневая фильтрация (MD hard filters + agent-scored Match)
-│   ├── reporting/              ← отчёты cron-прогонов (Jobs/YYYY-MM-DD/HH-MM.md)
-│   ├── notify/                 ← Telegram-уведомления
-│   ├── upwork-mcp/             ← upwork MCP-сервер (:8931)
-│   └── linkedin-mcp/           ← linkedin MCP-сервер (:8932)
-├── IDEA.md                     ← план, архитектура и статус системы (вне git)
+│   ├── shared-browser/         ← shared CDP client (Opera) + cloudflare guard
+│   ├── dedup/                  ← URL deduplication (dead_urls.json)
+│   ├── filtering/              ← multi-level filtering (MD hard filters + agent-scored Match)
+│   ├── reporting/              ← run reports (Jobs/YYYY-MM-DD/HH-MM.md)
+│   ├── notify/                 ← Telegram notifications
+│   ├── upwork-mcp/             ← upwork MCP server (:8931)
+│   └── linkedin-mcp/           ← linkedin MCP server (:8932)
+├── IDEA.md                     ← plan, architecture and system status (outside git)
 ├── SKILLS.md
 └── README.md
 ```
 
-Документация: `IDEA.md` §9 — текущее состояние системы; `SKILLS.md` — runbook (CF-guard,
-cron, dataless-риски); `IDEA.md` — план и архитектура (вне git).
+Documentation: `IDEA.md` §9 for the current system state; `SKILLS.md` as the runbook (CF-guard, cron, dataless risks); `IDEA.md` for plan and architecture (outside git).
 
-## Пошаговый запуск
+## Step-by-step launch
 
-### 0. Требования
+### 0. Requirements
 
-- macOS, [uv](https://docs.astral.sh/uv/) (workspace-менеджер Python).
-- Opera (браузер проекта; Chrome не используется) с профилем, залогиненным на Upwork.
-- Hermes Agent с моделью Qwen3.6-35B-A3B: оценка соответствия (Match)
-  выставляется агентом, отдельный локальный сервер моделей не нужен.
-- Obsidian-хранилище с папкой `Agent/CareerPilot/Config/`: `Filters/*.md`,
-  `MATCH_FILTER.md`, `settings.md`, `prompts/`. Путь переопределяется переменной
-  `CAREERPILOT_CONFIG_DIR`.
-- Telegram-креды (опционально, для уведомлений): `CAREERPILOT_TG_BOT_TOKEN`,
-  `CAREERPILOT_TG_CHAT_ID` в окружении или в `~/.hermes/.env`.
+- macOS and [uv](https://docs.astral.sh/uv/) (workspace Python manager).
+- Opera (the project browser; Chrome is not used) with a profile logged in to Upwork.
+- Hermes Agent with Qwen3.6-35B-A3B: the match score is produced by the agent, so no separate local model server is needed.
+- Obsidian vault with the `Agent/CareerPilot/Config/` folder: `Filters/*.md`, `MATCH_FILTER.md`, `settings.md`, `prompts/`. The path is overridable via `CAREERPILOT_CONFIG_DIR`.
+- Telegram credentials (optional, for notifications): `CAREERPILOT_TG_BOT_TOKEN`, `CAREERPILOT_TG_CHAT_ID` in the environment or in `~/.hermes/.env`.
 
-### 1. Клонировать и синхронизировать зависимости
+### 1. Clone and sync dependencies
 
 ```bash
 git clone https://github.com/233gme/CareerPilot.git
@@ -106,7 +82,7 @@ cd CareerPilot
 uv sync
 ```
 
-### 2. Запустить Opera с CDP-портом 9222
+### 2. Start Opera with CDP port 9222
 
 ```bash
 pkill -f "Opera.app/Contents/MacOS/Opera" 2>/dev/null; sleep 1
@@ -114,41 +90,34 @@ pkill -f "Opera.app/Contents/MacOS/Opera" 2>/dev/null; sleep 1
   --remote-debugging-port=9222 \
   --user-data-dir="$HOME/Library/Application Support/com.operasoftware.Opera" \
   --no-first-run --no-default-browser-check &
-curl -s http://127.0.0.1:9222/json/version   # проверка: JSON-ответ = ок
+curl -s http://127.0.0.1:9222/json/version   # check: JSON response = ok
 ```
 
-Upwork открывается через Opera VPN, LinkedIn — напрямую (split tunneling в
-настройках VPN Opera). Сессия Upwork должна быть залогинена вручную.
+Upwork opens through Opera VPN, LinkedIn directly (split tunneling in the Opera VPN settings). The Upwork session has to be logged in manually.
 
-### 3. Ручной прогон (две фазы)
+### 3. Manual run (two phases)
 
 ```bash
-# фаза 1: fetch → dedup → hard filters; печатает кандидатов для скоринга
+# phase 1: fetch → dedup → hard filters; prints candidates for scoring
 uv run python scripts/run_e2e.py fetch --limit 5 --query "backend"
 
-# фаза 2: агент скорит каждого кандидата по Config/MATCH_FILTER.md
+# phase 2: the agent scores each candidate against Config/MATCH_FILTER.md
 uv run python -m filtering.cli score --url <url> --match <N> [--reason "..."]
 
-# фаза 3: отчёт по скорам (+ сводка в Telegram)
+# phase 3: report from scores (+ Telegram summary)
 uv run python scripts/run_e2e.py report --notify
 ```
 
-Результат: отчёт `Jobs/YYYY-MM-DD/HH-MM.md` в vault (только Pass), skip-URL в
-`dead_urls.json`, pending — в `pending.json`, скоры — `Config/scores.json`.
+Result: report `Jobs/YYYY-MM-DD/HH-MM.md` in the vault (Pass only), skip URLs in `dead_urls.json`, pending in `pending.json`, scores in `Config/scores.json`.
 
-### 4. Тесты
+### 4. Tests
 
 ```bash
 uv run pytest
 ```
 
-Падения env-тестов (`test_browser`, `test_filter_qwen`) ожидаемы без Opera/LLM.
+Env-test failures (`test_browser`, `test_filter_qwen`) are expected without Opera/LLM.
 
-### 5. Плановые прогоны (cron)
+### 5. Scheduled runs (cron)
 
-Прогоны ставятся как Hermes cronjob (пример расписания — каждые 90 минут):
-проверка CDP → ротация запроса из Query-паттернов `settings.md` →
-`run_e2e.py fetch` → скоринг кандидатов агентом → `run_e2e.py report --notify` →
-cover letter-черновики для Pass-вакансий (`Jobs/<date>/drafts/<HH-MM>/`,
-write-like-human; отправка только человеком).
-Runbook: `SKILLS.md` §11. Управление: `cronjob_manage` (list → pause/resume/run).
+Runs are set up as a Hermes cronjob (example schedule: every 90 minutes): CDP check → query rotation from the Query patterns in `settings.md` → `run_e2e.py fetch` → agent scores candidates → `run_e2e.py report --notify` → cover letter drafts for Pass vacancies (`Jobs/<date>/drafts/<HH-MM>/`, write-like-human; sending is done by a person only). Runbook: `SKILLS.md` §11. Management: `cronjob_manage` (list → pause/resume/run).
