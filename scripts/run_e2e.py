@@ -1,26 +1,38 @@
-"""CareerPilot E2E runner (BRIEF #9).
+"""CareerPilot E2E runner — two-phase pipeline with agent-scored Match.
 
-Pipeline: fetch (4 sources) → dedup → hard filters → Match (Bonsai) → report.
+Phase `fetch`: fetch (4 sources) → dedup → hard filters (deterministic Python).
+  Hard SKIP  → dead_urls.json (seen);
+  Hard PENDING (rules/hard unknown) → Config/pending.json;
+  Hard PASS  → candidates for the Hermes Agent: Qwen scores them in context
+  against Config/MATCH_FILTER.md and records each via
+  `uv run python -m filtering.cli score --url ... --match N ...`.
+  Writes <config>/runs/<YYYY-MM-DD_HH-MM>/candidates.json + summary.json.
+
+Phase `report`: reads the run's candidates + Config/scores.json and resolves
+  each decision (blocker/low Match → Skip, Match > threshold → Pass,
+  unscored → Pending). Writes the run report (passed jobs only) to
+  <vault>/Agent/CareerPilot/Jobs/YYYY-MM-DD/HH-MM.md and prints the summary.
+
+No local model server: the LLM judgement lives in the Hermes Agent.
 
 Usage:
-    uv run python scripts/run_e2e.py [--limit N] [--query TEXT]
-
-Writes the run report to <vault>/Agent/CareerPilot/Jobs/YYYY-MM-DD/HH-MM.md
-(passed jobs only) and prints a per-source summary. Pending jobs are recorded
-by the filtering engine into Config/pending.json for retry; skipped URLs go
-into dead_urls.json via the dedup store.
+    uv run python scripts/run_e2e.py fetch [--limit N] [--query TEXT]
+    uv run python scripts/run_e2e.py report [--run-dir DIR] [--notify]
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import sys
 from datetime import datetime
+from pathlib import Path
 
 from dedup import DedupStore
 from filtering import PendingStore, filter_job
-from lmstudio import LMStudioClient
+from filtering.config import resolve_config_dir
+from filtering.scores import ScoreStore
 from reporting import ReportJob, build_run_summary, write_run_report
 
 
@@ -47,59 +59,120 @@ def _is_cf(result: list[dict] | dict) -> bool:
     return is_cloudflare(result)
 
 
-async def main() -> int:
-    parser = argparse.ArgumentParser(description="CareerPilot E2E run")
-    parser.add_argument("--limit", type=int, default=5, help="jobs per browser source")
-    parser.add_argument("--query", default="backend", help="search query")
-    parser.add_argument(
-        "--notify",
-        action="store_true",
-        help="send Telegram summary of the run after writing the report",
-    )
-    args = parser.parse_args()
+def _runs_dir() -> Path:
+    return resolve_config_dir() / "runs"
 
+
+async def cmd_fetch(args) -> int:
     started_at = datetime.now()
     sources = await fetch_all(args.query, args.limit)
 
     store = DedupStore()
     pending_store = PendingStore()
-    client = LMStudioClient()
-    report_items: list[ReportJob] = []
+    candidates: list[dict] = []
     summary: dict[str, dict[str, int]] = {}
 
     for source, jobs in sources.items():
         if _is_cf(jobs):
-            summary[source] = {"fetched": 0, "new": 0, "pass": 0, "skip": 0, "pending": 0, "cf": 1}
+            summary[source] = {"fetched": 0, "new": 0, "pass": 0, "skip": 0,
+                               "pending": 0, "candidate": 0, "cf": 1}
             print(f"[{source}] CLOUDFLARE challenge — moved on (guard notified)")
             continue
 
         new_jobs = store.filter_new(jobs)
-        counts = {"fetched": len(jobs), "new": len(new_jobs), "pass": 0, "skip": 0, "pending": 0}
-        seen_urls: list[str] = []
+        counts = {"fetched": len(jobs), "new": len(new_jobs), "pass": 0,
+                  "skip": 0, "pending": 0, "candidate": 0}
+        source_seen: list[str] = []
 
         for job in new_jobs:
-            decision = filter_job(job, source=source, match_client=client)
+            decision = filter_job(job, source=source)
             status = decision.status.value
-            counts[status] = counts.get(status, 0) + 1
-            if status == "pending":
-                pending_store.add(job, source, decision.stage, decision.reasons)
-            item = ReportJob.from_decision(decision.to_dict(), job)
-            if item is not None:
-                report_items.append(item)
-            if status in ("pass", "skip"):
-                seen_urls.append(job.get("url", ""))
-            print(
-                f"[{source}] {status.upper():7s} {str(job.get('title'))[:60]} "
-                f"| match={ (decision.to_dict().get('match') or {}).get('match_percent') }"
-            )
+            stage = decision.stage
+            url = str(job.get("url", ""))
+            if status == "skip":
+                counts[status] += 1
+                source_seen.append(url)
+                print(f"[{source}] SKIP    {str(job.get('title'))[:60]}")
+            elif status == "pending" and stage == "match":
+                # hard-passed, waiting for the agent's Match score
+                counts["candidate"] += 1
+                candidates.append({"job": job, "source": source})
+                source_seen.append(url)
+                print(f"[{source}] CANDIDATE {str(job.get('title'))[:60]} → agent score")
+            elif status == "pending":
+                counts["pending"] += 1
+                pending_store.add(job, source, stage, decision.reasons)
+                print(f"[{source}] PENDING {str(job.get('title'))[:60]} ({stage})")
+            else:
+                counts[status] += 1
 
-        store.mark_seen(seen_urls)
+        store.mark_seen(source_seen)
         summary[source] = counts
+
+    store.save()
+
+    run_dir = _runs_dir() / started_at.strftime("%Y-%m-%d_%H-%M")
+    run_dir.mkdir(parents=True, exist_ok=True)
+    (run_dir / "candidates.json").write_text(
+        json.dumps(candidates, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    (run_dir / "summary.json").write_text(
+        json.dumps({"started_at": started_at.isoformat(), "query": args.query,
+                    "summary": summary}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
+    print("\n=== FETCH SUMMARY ===")
+    for source, counts in summary.items():
+        print(f"  {source}: {counts}")
+    print(f"  run dir: {run_dir}")
+    print(f"  candidates for agent scoring: {len(candidates)}")
+    print("Next: score each candidate against MATCH_FILTER.md via")
+    print("  uv run python -m filtering.cli score --url <url> --match <N> ...")
+    print("Then: uv run python scripts/run_e2e.py report --run-dir", run_dir)
+    return 0
+
+
+def cmd_report(args) -> int:
+    run_dir = Path(args.run_dir) if args.run_dir else None
+    if run_dir is None:
+        runs = sorted(_runs_dir().glob("*")) if _runs_dir().exists() else []
+        if not runs:
+            print("error: no runs found; run `fetch` first", file=sys.stderr)
+            return 2
+        run_dir = runs[-1]
+
+    candidates = json.loads((run_dir / "candidates.json").read_text(encoding="utf-8"))
+    meta = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
+    started_at = datetime.fromisoformat(meta["started_at"])
+
+    scores = ScoreStore().by_url()
+    pending_store = PendingStore()
+    store = DedupStore()
+    report_items: list[ReportJob] = []
+    summary: dict[str, dict[str, int]] = {
+        src: dict(counts) for src, counts in meta["summary"].items()
+    }
+
+    for item in candidates:
+        job, source = item["job"], item["source"]
+        decision = filter_job(job, source=source, scores=scores)
+        status = decision.status.value
+        if status == "pending":
+            pending_store.add(job, source, decision.stage, decision.reasons)
+        summary.setdefault(source, {"fetched": 0, "new": 0, "pass": 0, "skip": 0,
+                                    "pending": 0, "candidate": 0})
+        summary[source][status] = summary[source].get(status, 0) + 1
+        report_item = ReportJob.from_decision(decision.to_dict(), job)
+        if report_item is not None:
+            report_items.append(report_item)
+        print(f"[{source}] {status.upper():7s} {str(job.get('title'))[:60]} "
+              f"| match={(decision.to_dict().get('match') or {}).get('match_percent')}")
 
     store.save()
     report_path = write_run_report(report_items, started_at)
 
-    print("\n=== SUMMARY ===")
+    print("\n=== REPORT SUMMARY ===")
     for source, counts in summary.items():
         print(f"  {source}: {counts}")
     print(f"  report: {report_path}")
@@ -109,11 +182,29 @@ async def main() -> int:
         from notify import send_telegram
 
         text = build_run_summary(
-            summary, report_items, str(report_path), started_at, query=args.query
+            summary, report_items, str(report_path), started_at, query=meta.get("query")
         )
         ok = send_telegram(text)
         print(f"  notify: {'sent' if ok else 'FAILED'}")
     return 0
+
+
+async def main() -> int:
+    parser = argparse.ArgumentParser(description="CareerPilot E2E runner")
+    sub = parser.add_subparsers(dest="command", required=True)
+    fetch_p = sub.add_parser("fetch", help="fetch → dedup → hard filters → candidates")
+    fetch_p.add_argument("--limit", type=int, default=5, help="jobs per browser source")
+    fetch_p.add_argument("--query", default="backend", help="search query")
+    report_p = sub.add_parser("report", help="resolve scored candidates → report")
+    report_p.add_argument("--run-dir", default=None, help="run dir (default: latest)")
+    report_p.add_argument(
+        "--notify", action="store_true",
+        help="send Telegram summary of the run after writing the report",
+    )
+    args = parser.parse_args()
+    if args.command == "fetch":
+        return await cmd_fetch(args)
+    return cmd_report(args)
 
 
 if __name__ == "__main__":

@@ -16,7 +16,6 @@ members = [
     "dedup",
     "filtering",
     "linkedin-mcp",
-    "lmstudio",
     "notify",
     "reporting",
     "shared-browser",
@@ -220,7 +219,6 @@ dependencies = [
     { name = "dedup" },
     { name = "filtering" },
     { name = "linkedin-mcp" },
-    { name = "lmstudio" },
     { name = "reporting" },
     { name = "shared-browser" },
     { name = "upwork-mcp" },
@@ -239,7 +237,6 @@ requires-dist = [
     { name = "dedup", editable = "packages/dedup" },
     { name = "filtering", editable = "packages/filtering" },
     { name = "linkedin-mcp", editable = "packages/linkedin-mcp" },
-    { name = "lmstudio", editable = "packages/lmstudio" },
     { name = "reporting", editable = "packages/reporting" },
     { name = "shared-browser", editable = "packages/shared-browser" },
     { name = "upwork-mcp", editable = "packages/upwork-mcp" },
@@ -755,9 +752,6 @@ server = [
 name = "filtering"
 version = "0.1.0"
 source = { editable = "packages/filtering" }
-dependencies = [
-    { name = "lmstudio" },
-]
 
 [package.dev-dependencies]
 dev = [
@@ -765,7 +759,6 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "lmstudio", editable = "packages/lmstudio" }]
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = ">=8.0.0" }]
@@ -1172,25 +1165,6 @@ dev = [
     { name = "lxml", specifier = ">=5.0.0" },
     { name = "pytest", specifier = ">=8.0.0" },
 ]
-
-[[package]]
-name = "lmstudio"
-version = "0.1.0"
-source = { editable = "packages/lmstudio" }
-dependencies = [
-    { name = "httpx" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "pytest" },
-]
-
-[package.metadata]
-requires-dist = [{ name = "httpx", specifier = ">=0.27.0" }]
-
-[package.metadata.requires-dev]
-dev = [{ name = "pytest", specifier = ">=8.0.0" }]
 
 [[package]]
 name = "lxml"
@@ -2438,7 +2412,6 @@ dependencies = [
     { name = "camoufox", extra = ["geoip"] },
     { name = "dedup" },
     { name = "filtering" },
-    { name = "lmstudio" },
     { name = "lxml" },
     { name = "mcp" },
     { name = "patchright" },
@@ -2459,7 +2432,6 @@ requires-dist = [
     { name = "camoufox", extras = ["geoip"], specifier = ">=0.4.0" },
     { name = "dedup", editable = "packages/dedup" },
     { name = "filtering", editable = "packages/filtering" },
-    { name = "lmstudio", editable = "packages/lmstudio" },
     { name = "lxml", specifier = ">=5.0.0" },
     { name = "mcp", specifier = "<2.0.0" },
     { name = "patchright", specifier = ">=1.0.0" },

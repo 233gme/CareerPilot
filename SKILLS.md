@@ -188,8 +188,9 @@ applicants = await browser.extract_text("li.description__job-criteria-item")
 job + source
   → Hard Filters: правила из Obsidian Config/Filters/<SOURCE>.md (runtime-парсинг)
       Failed → Skip · Unknown → Pending · всё Passed → ↓
-  → Match: веса/порог из Config/MATCH_FILTER.md, Bonsai через LM Studio (:1234)
-      недоступен/битый ответ → Pending "Match unknown"
+  → Match: агент (Qwen) скорит кандидата по Config/MATCH_FILTER.md
+      (веса/порог из того же файла; запись — filtering.cli score → scores.json)
+      нет скора → Pending "awaiting agent score"
       blocker → Skip · Match ≤ 69% → Skip · иначе → Pass
 ```
 
@@ -209,13 +210,12 @@ decision.to_dict()
 - MCP: тулза `upwork_filter_jobs` (upwork-mcp), POST `/jobs/filter` (linkedin-mcp), параметр `filter_jobs=True` у `remote_ok_fetch`/`weworkremotely_fetch`.
 
 ### Обработка Pending (Hermes Agent)
-1. `uv run python -m filtering.cli retry` — повторить очередь `Config/pending.json`.
-2. Остался Pending из-за нехватки данных вакансии → догрузить детали (MCP `get_job_details` / `/jobs/details`) и пересчитать.
-3. Остался Pending из-за Match unknown → убедиться, что Bonsai загружена в LM Studio, повторить.
-4. Pass → дневной отчёт; Skip → отчёт/dead_urls; Pending остаётся в очереди.
+1. Остался Pending из-за нехватки данных вакансии → догрузить детали (MCP `get_job_details` / `/jobs/details`) и пересчитать.
+2. Остался Pending из-за Match unknown → выставить скор агентом: `uv run python -m filtering.cli score --url <url> --match <N> [--reason "..."]`, затем `filtering.cli retry` или фаза `report`.
+3. Pass → дневной отчёт; Skip → отчёт/dead_urls; Pending остаётся в очереди.
 
 ### Тесты
-`uv run pytest packages/filtering/tests -q` — 52 теста: парсинг MD (включая дефектные файлы), границ ($14.50, proposals 20/21, 3 дня, 69%/70%), Unknown-ветки, Match-валидация, pending-очередь.
+`uv run pytest packages/filtering/tests -q` — 68 тестов: парсинг MD (включая дефектные файлы), границ ($14.50, proposals 20/21, 3 дня, 69%/70%), Unknown-ветки, скоры и их валидация, pending-очередь.
 
 ---
 
@@ -251,31 +251,14 @@ decision.to_dict()
 # Доступ только из Hermes Agent контекста, не из внешнего кода!
 ```
 
-### План перехода (LM Studio)
-```python
-# LM Studio API: http://127.0.0.1:1234/v1
-# Модели: Qwen3.6-35B-A3B (сложные), Bonsai 27B (простые)
-
-# Python будет обращаться напрямую к LM Studio API:
-import requests
-
-response = requests.post(
-    "http://127.0.0.1:1234/v1/chat/completions",
-    json={
-        "model": "qwen3.6-35b-a3b",  # или bonsai-27b
-        "messages": [
-            {"role": "system", "content": "..."},
-            {"role": "user", "content": "..."}
-        ]
-    }
-)
-```
-
 ### Распределение задач
-| Модель | Задачи |
+| Исполнитель | Задачи |
 |--------|--------|
-| **Qwen3.6-35B-A3B** | Анализ требований, cover letters, рассуждения |
-| **Bonsai 27B** | Классификация, извлечение данных, простые проверки |
+| **Hermes Agent (Qwen3.6-35B-A3B)** | Match-скоринг кандидатов, анализ требований, cover letters, классификация сообщений, рассуждения |
+
+Отдельного сервера моделей нет: вся LLM-работа выполняется агентом в контексте;
+Python получает только детерминированную часть (правила, валидация скоров,
+пороги из MATCH_FILTER.md).
 
 ---
 
@@ -296,6 +279,7 @@ response = requests.post(
 │   ├── Filters/                ← платформенные MD: все Hard Filters (канон)
 │   ├── MATCH_FILTER.md         ← Match, пороги Pass/Skip, блокеры (канон)
 │   ├── pending.json            ← очередь Pending (retry через filtering.cli)
+│   ├── scores.json             ← агентские Match-скоры (filtering.cli score)
 │   ├── dead_urls.json          ← дедупликация
 │   └── _index.md               ← навигация
 └── _archive/                   ← старые версии
@@ -436,8 +420,9 @@ uv pip install -e .
 ## 11. Плановый прогон (Блок 3, 2026-12-13)
 
 - Hermes cronjob `90a786702564` «CareerPilot E2E run (90m)»: schedule `every 90m` (решение пользователя 2026-12-13: не 30 мин, а 1 ч 30 мин — согласуется с правилом свежести Upwork <2ч), workdir — репо, deliver local, catch_up true.
-- Порядок внутри прогона: проверка Opera CDP :9222 → проверка/загрузка Bonsai (`lms ps`; если не загружена: `lms load` + прогрев-вызов + sleep 180 — LM Studio выгружает модель по idle-TTL ~1ч, поэтому прогрев нужен каждый прогон) → запрос из `Config/settings.md` «Query-паттерны» (индекс = час суток mod длина списка) → `uv run python scripts/run_e2e.py --limit 10 --notify --query ...`.
-- Скрипт сам пишет отчёт `Jobs/YYYY-MM-DD/HH-MM.md` и сам отправляет сводку в Telegram (`--notify`; `reporting.build_run_summary`).
+- Порядок внутри прогона: проверка Opera CDP :9222 → запрос из `Config/settings.md` «Query-паттерны» (индекс = час суток mod длина списка) → `uv run python scripts/run_e2e.py fetch --limit 10 --query ...` → агент скорит каждого кандидата по `Config/MATCH_FILTER.md` (`uv run python -m filtering.cli score --url ... --match N [--reason ...]`) → `uv run python scripts/run_e2e.py report --notify`.
+- Локальный сервер моделей не используется: скоринг выполняет сам агент (Qwen) в контексте прогона; прогревы/загрузки моделей не нужны.
+- Фаза `report` сама пишет отчёт `Jobs/YYYY-MM-DD/HH-MM.md` и сама отправляет сводку в Telegram (`--notify`; `reporting.build_run_summary`).
 - При сбое любого шага агент отправляет `CareerPilot cron error: <причина>` через `notify`.
 - Управление: `cronjob_manage` list → pause/resume/run/remove (id не угадывать, сначала list).
 - **iCloud dataless-риск**: vault-файлы могут быть dataless-стабами → `OSError: Resource deadlock avoided` при чтении. Шаг 0 прогона: `brctl download "<vault>/Config"`. Ручной прогон: тот же brctl перед стартом.

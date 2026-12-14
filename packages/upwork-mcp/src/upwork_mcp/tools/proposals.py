@@ -1,71 +1,7 @@
 """Proposal tools for Upwork MCP."""
 
 from pydantic import BaseModel, Field
-from lmstudio import LMStudioClient
 from ..browser.client import get_browser
-
-
-# --- §6.4 (IDEA.md этап 4): auxiliary processing via Bonsai -----------------
-
-MESSAGE_CATEGORIES = ("interview_offer", "rejection", "question", "negotiation", "other")
-UNCLASSIFIED = "unclassified"
-
-_CLASSIFY_SYSTEM = (
-    "You classify client messages on Upwork proposal threads. "
-    'Reply with JSON only: {"items": [{"category": <one of interview_offer, '
-    'rejection, question, negotiation, other>, "reply_needed": <bool>]}, '
-    "exactly one item per message, in the same order."
-)
-
-
-def _unclassified_all(messages: list[str]) -> list[dict]:
-    return [{"category": UNCLASSIFIED, "reply_needed": True} for _ in messages]
-
-
-def _validate_classification(raw, messages: list[str]) -> list[dict]:
-    """Validate Bonsai output against the contract; degrade per-item on junk."""
-    items = raw.get("items") if isinstance(raw, dict) else None
-    if not isinstance(items, list):
-        return _unclassified_all(messages)
-    result: list[dict] = []
-    for item in items[: len(messages)]:
-        if not isinstance(item, dict):
-            result.append({"category": UNCLASSIFIED, "reply_needed": True})
-            continue
-        category = item.get("category")
-        if category not in MESSAGE_CATEGORIES:
-            category = UNCLASSIFIED
-        reply = item.get("reply_needed")
-        result.append(
-            {
-                "category": category,
-                "reply_needed": bool(reply) if isinstance(reply, bool) else True,
-            }
-        )
-    while len(result) < len(messages):
-        result.append({"category": UNCLASSIFIED, "reply_needed": True})
-    return result
-
-
-def classify_client_messages(
-    messages: list[str], client: LMStudioClient | None = None
-) -> list[dict]:
-    """Classify client messages via Bonsai (auxiliary, never sends replies).
-
-    Degrades to UNCLASSIFIED items when LM Studio is unavailable or the model
-    returns junk — the pipeline never crashes on auxiliary processing.
-    """
-    if not messages:
-        return []
-    client = client or LMStudioClient()
-    joined = "\n".join(f"{i + 1}. {m}" for i, m in enumerate(messages))
-    try:
-        raw = client.chat_json(
-            prompt=f"Messages:\n{joined}", system=_CLASSIFY_SYSTEM, max_tokens=2000
-        )
-    except Exception:
-        return _unclassified_all(messages)
-    return _validate_classification(raw, messages)
 
 
 class ProposalsParams(BaseModel):

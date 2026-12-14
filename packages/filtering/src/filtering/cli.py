@@ -1,13 +1,17 @@
-"""CLI: `python -m filtering.cli retry|list`.
+"""CLI: `python -m filtering.cli score|retry|list`.
 
-retry — re-runs the pipeline for every Pending entry (rules may be fixed,
-job data may now be complete, LM Studio/Bonsai may be available again).
-Resolved entries (Pass/Skip) are removed from the queue and printed;
+score — record the Hermes Agent's Match judgement for a job URL
+(match 0..100, optional blockers separated by ';', optional reason).
+Written to Config/scores.json; the pipeline consumes it by URL.
+
+retry — re-runs the hard pipeline for every Pending entry (rules may be
+fixed, job data may now be complete) and resolves entries whose agent
+score is already recorded. Resolved entries (Pass/Skip) leave the queue;
 still-Pending entries keep their attempt counter.
 
-Hermes Agent workflow: run `retry`; for entries still Pending due to missing
-job data, fetch details via MCP tools and re-add the updated job; for Match
-unknown, ensure Bonsai is loaded in LM Studio and retry again.
+Hermes Agent workflow: score every candidate against MATCH_FILTER.md with
+`score`; entries pending on missing job data are refetched via MCP tools and
+re-added; `retry` then resolves whatever became decidable.
 """
 
 from __future__ import annotations
@@ -18,14 +22,28 @@ import sys
 
 from .engine import filter_job
 from .pending import PendingStore
+from .scores import ScoreError, ScoreStore
+
+
+def cmd_score(url: str, match: float, blockers: str | None, reason: str) -> int:
+    store = ScoreStore()
+    blocker_list = [b.strip() for b in blockers.split(";") if b.strip()] if blockers else []
+    try:
+        entry = store.add(url, match, blocker_list, reason)
+    except ScoreError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps({"url": url, **entry}, ensure_ascii=False, indent=2))
+    return 0
 
 
 def cmd_retry() -> int:
     store = PendingStore()
+    scores = ScoreStore().by_url()
     entries = store.entries()
     resolved, still_pending = [], []
     for entry in entries:
-        decision = filter_job(entry["job"], entry["source"])
+        decision = filter_job(entry["job"], entry["source"], scores=scores)
         if decision.status.value in ("pass", "skip"):
             store.remove(entry["url"])
             resolved.append(decision.to_dict())
@@ -49,9 +67,16 @@ def cmd_list() -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="filtering")
     sub = parser.add_subparsers(dest="command", required=True)
+    score_p = sub.add_parser("score", help="record agent Match score for a URL")
+    score_p.add_argument("--url", required=True)
+    score_p.add_argument("--match", type=float, required=True, help="Match%% 0..100")
+    score_p.add_argument("--blockers", default=None, help="critical blockers, ';' separated")
+    score_p.add_argument("--reason", default="", help="short justification")
     sub.add_parser("retry", help="re-process pending jobs")
     sub.add_parser("list", help="show pending queue")
     args = parser.parse_args(argv)
+    if args.command == "score":
+        return cmd_score(args.url, args.match, args.blockers, args.reason)
     if args.command == "retry":
         return cmd_retry()
     return cmd_list()

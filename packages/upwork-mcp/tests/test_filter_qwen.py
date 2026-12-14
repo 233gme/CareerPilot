@@ -140,7 +140,7 @@ EXPECTED = [
 
 
 def send_to_qwen(prompt: str) -> str:
-    """Отправить запрос к Qwen3.6 (LM Studio) и получить ответ."""
+    """Отправить запрос к Qwen3.6 (Hermes Agent, порт 18434) и получить ответ."""
     url = "http://127.0.0.1:18434/v1/chat/completions"
     data = json.dumps({
         "model": "qwen3.6-35b",

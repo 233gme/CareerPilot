@@ -1,9 +1,11 @@
 """Pending queue store — jobs that could not be decided yet.
 
-Pending is NOT a positive result. Hermes Agent (or `filtering.cli retry`)
-re-processes these entries: missing hard-filter data is refetched via MCP,
-Match-unknown is retried once Bonsai is available. Only after a successful
-Match + blocker check does a job become Pass or Skip.
+Pending is NOT a positive result. Entries wait for the Hermes Agent:
+missing hard-filter data is refetched via MCP, and Match-unknown entries are
+scored against MATCH_FILTER.md via `filtering.cli score`. `filtering.cli
+retry` re-runs the hard pipeline and resolves entries whose score is already
+recorded. Only after a successful Match + blocker check does a job become
+Pass or Skip.
 """
 
 from __future__ import annotations

@@ -100,7 +100,7 @@ async def upwork_search_jobs(
 @mcp.tool()
 async def upwork_filter_jobs(job: dict) -> dict:
     """Filter one Upwork job: hard filters (Config/Filters/UPWORK.md, 7 criteria)
-    then Match via Bonsai (LM Studio). Statuses: pass / skip / pending.
+    then Match (agent-scored via filtering score CLI). Statuses: pass / skip / pending.
     Pending is not a positive result — re-process via `python -m filtering.cli retry`.
     """
     decision = filter_job(job, source="upwork")

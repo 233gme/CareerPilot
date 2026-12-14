@@ -34,7 +34,7 @@ class CheckResult:
 class MatchResult:
     match_percent: float
     blockers: list[str] = field(default_factory=list)
-    dimensions: dict[str, float] = field(default_factory=dict)
+    reason: str = ""
 
 
 @dataclass
@@ -61,7 +61,7 @@ class FilterDecision:
             "match": {
                 "match_percent": self.match.match_percent,
                 "blockers": self.match.blockers,
-                "dimensions": self.match.dimensions,
+                "reason": self.match.reason,
             }
             if self.match
             else None,

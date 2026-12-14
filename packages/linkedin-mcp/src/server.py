@@ -149,7 +149,7 @@ async def api_get_job_details(req: JobDetailsParams):
 
 @app.post("/jobs/filter")
 async def api_filter_jobs(req: FilterRequest):
-    """Filter a job: hard filters (Config/Filters/LINKEDIN.md) → Match via Bonsai.
+    """Filter a job: hard filters (Config/Filters/LINKEDIN.md) → Match (agent-scored).
 
     Statuses: pass / skip / pending. Pending is not a positive result —
     re-process via `python -m filtering.cli retry` once data/model available.

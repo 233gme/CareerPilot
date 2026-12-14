@@ -116,45 +116,15 @@ def linkedin_job(**overrides) -> dict:
     return job
 
 
-class MockMatchClient:
-    """Duck-typed stand-in for LMStudioClient in engine tests."""
-
-    def __init__(self, dimensions=None, blockers=None, available=True, raises=None):
-        self._dimensions = dimensions or {}
-        self._blockers = blockers or []
-        self._available = available
-        self._raises = raises
-        self.calls = 0
-
-    def is_available(self) -> bool:
-        return self._available
-
-    def chat_json(self, prompt, system=None):
-        self.calls += 1
-        if self._raises:
-            raise self._raises
-        return {"dimensions": self._dimensions, "blockers": self._blockers}
+def score_entry(match_percent: float, blockers=None, reason: str = "") -> dict:
+    """Agent-recorded score entry shape (scores.json value)."""
+    return {
+        "match_percent": match_percent,
+        "blockers": list(blockers or []),
+        "reason": reason,
+    }
 
 
-FULL_MATCH = {
-    "Required technical skills and core stack": 1.0,
-    "Responsibilities and relevant delivery experience": 1.0,
-    "Seniority, leadership, and scope": 1.0,
-    "Domain and product experience": 1.0,
-    "Language, location, and work-format constraints": 1.0,
-}
-# ratios that produce exactly 69.0% and 70.0% with fixture weights 40/30/15/10/5
-MATCH_69 = {
-    "Required technical skills and core stack": 1.0,
-    "Responsibilities and relevant delivery experience": 0.9,
-    "Seniority, leadership, and scope": 0.1,
-    "Domain and product experience": 0.05,
-    "Language, location, and work-format constraints": 0.0,
-}
-MATCH_70 = {
-    "Required technical skills and core stack": 1.0,
-    "Responsibilities and relevant delivery experience": 0.9,
-    "Seniority, leadership, and scope": 0.2,
-    "Domain and product experience": 0.0,
-    "Language, location, and work-format constraints": 0.0,
-}
+def scores_for(job: dict, match_percent: float, **kwargs) -> dict:
+    """Score mapping {url: entry} for engine tests."""
+    return {str(job["url"]): score_entry(match_percent, **kwargs)}

@@ -3,7 +3,7 @@
 Инструмент, который берёт на себя рутину поиска работы: собирает новые вакансии
 с площадок, отсеивает их по критериям кандидата и оставляет только те, на
 которые стоит отвечать. Профиль и правила кандидата лежат отдельно, вне
-репозитория, поэтому код можно публиковать открыто.
+репозитория.
 
 ## Какую задачу решает
 
@@ -20,14 +20,14 @@ CareerPilot выполняет этот конвейер сам:
    API и RSS.
 2. Прогоняет их через два фильтра: жёсткие правила (пороги ставки, география,
    свежесть) из конфигурационных файлов и семантическую оценку соответствия
-   профилю кандидата локальной моделью.
+   профилю кандидата — её выставляет агент (Qwen) по правилам Match.
 3. Запоминает просмотренные вакансии, чтобы одно и то же объявление не
    возвращалось в следующем прогоне.
 4. Пишет отчёт с подошедшими вакансиями и отправляет сводку в Telegram.
 
-Всё работает по расписанию. Если площадка блокирует сборщик или модель
-недоступна, прогон это фиксирует: вакансия получает статус Pending, а человек
-получает уведомление вместо тишины.
+Всё работает по расписанию. Если площадка блокирует сборщик или оценка
+соответствия не завершена, прогон это фиксирует: вакансия получает статус
+Pending, а человек получает уведомление вместо тишины.
 
 Решения и пороги живут в конфигурационных файлах, а не в коде и не в голове:
 поменять минимальную ставку или свежесть — правка одного файла, и следующий
@@ -50,7 +50,8 @@ fetch (4 источника)
   → CF-guard (Cloudflare/bot-challenge/soft-block: уведомление + 2 ретрая ≤5 мин)
   → dedup (dead_urls.json)
   → Hard Filters (правила из Obsidian Config/Filters/*.md, runtime-парсинг)
-  → Match (Bonsai 27B через LM Studio; веса/порог из Config/MATCH_FILTER.md)
+  → Match: агент (Qwen) скорит кандидатов по Config/MATCH_FILTER.md
+    (веса/порог из того же файла; запись — filtering.cli score)
   → статусы Pass / Skip / Pending
   → отчёт Jobs/YYYY-MM-DD/HH-MM.md (только Pass, Match 70–100%)
   → сводка в Telegram (notify)
@@ -70,8 +71,7 @@ CareerPilot/
 ├── packages/
 │   ├── shared-browser/         ← общий CDP-клиент (Opera) + cloudflare guard
 │   ├── dedup/                  ← дедупликация URL (dead_urls.json)
-│   ├── lmstudio/               ← клиент LM Studio API (Bonsai 27B)
-│   ├── filtering/              ← многоуровневая фильтрация (MD hard filters + Match)
+│   ├── filtering/              ← многоуровневая фильтрация (MD hard filters + agent-scored Match)
 │   ├── reporting/              ← отчёты cron-прогонов (Jobs/YYYY-MM-DD/HH-MM.md)
 │   ├── notify/                 ← Telegram-уведомления
 │   ├── upwork-mcp/             ← upwork MCP-сервер (:8931)
@@ -90,7 +90,8 @@ cron, dataless-риски); `IDEA.md` — план и архитектура (в
 
 - macOS, [uv](https://docs.astral.sh/uv/) (workspace-менеджер Python).
 - Opera (браузер проекта; Chrome не используется) с профилем, залогиненным на Upwork.
-- LM Studio с моделью `prism-ml/bonsai-27b` (Bonsai 27B).
+- Hermes Agent с моделью Qwen3.6-35B-A3B: оценка соответствия (Match)
+  выставляется агентом, отдельный локальный сервер моделей не нужен.
 - Obsidian-хранилище с папкой `Agent/CareerPilot/Config/`: `Filters/*.md`,
   `MATCH_FILTER.md`, `settings.md`, `prompts/`. Путь переопределяется переменной
   `CAREERPILOT_CONFIG_DIR`.
@@ -119,29 +120,23 @@ curl -s http://127.0.0.1:9222/json/version   # проверка: JSON-ответ
 Upwork открывается через Opera VPN, LinkedIn — напрямую (split tunneling в
 настройках VPN Opera). Сессия Upwork должна быть залогинена вручную.
 
-### 3. Загрузить Bonsai в LM Studio и прогреть
-
-LM Studio выгружает модель по idle-TTL (~1ч), поэтому перед серией запросов:
+### 3. Ручной прогон (две фазы)
 
 ```bash
-export PATH="$HOME/.lmstudio/bin:$PATH"
-lms load prism-ml/bonsai-27b
-uv run python -c "from lmstudio import LMStudioClient; \
-  print(LMStudioClient().chat('Reply with OK only.', max_tokens=50).content)"
-sleep 180   # прогрев перед нагрузкой
-```
+# фаза 1: fetch → dedup → hard filters; печатает кандидатов для скоринга
+uv run python scripts/run_e2e.py fetch --limit 5 --query "backend"
 
-### 4. Ручной прогон
+# фаза 2: агент скорит каждого кандидата по Config/MATCH_FILTER.md
+uv run python -m filtering.cli score --url <url> --match <N> [--reason "..."]
 
-```bash
-uv run python scripts/run_e2e.py --limit 5 --query "backend"          # без уведомления
-uv run python scripts/run_e2e.py --limit 5 --query "backend" --notify # + сводка в Telegram
+# фаза 3: отчёт по скорам (+ сводка в Telegram)
+uv run python scripts/run_e2e.py report --notify
 ```
 
 Результат: отчёт `Jobs/YYYY-MM-DD/HH-MM.md` в vault (только Pass), skip-URL в
-`dead_urls.json`, pending — в `pending.json`.
+`dead_urls.json`, pending — в `pending.json`, скоры — `Config/scores.json`.
 
-### 5. Тесты
+### 4. Тесты
 
 ```bash
 uv run pytest
@@ -149,9 +144,9 @@ uv run pytest
 
 Падения env-тестов (`test_browser`, `test_filter_qwen`) ожидаемы без Opera/LLM.
 
-### 6. Плановые прогоны (cron)
+### 5. Плановые прогоны (cron)
 
 Прогоны ставятся как Hermes cronjob (пример расписания — каждые 90 минут):
-проверка CDP → прогрев Bonsai → ротация запроса из Query-паттернов
-`settings.md` → `run_e2e.py --notify`. Runbook: `SKILLS.md` §11. Управление:
-`cronjob_manage` (list → pause/resume/run).
+проверка CDP → ротация запроса из Query-паттернов `settings.md` →
+`run_e2e.py fetch` → скоринг кандидатов агентом → `run_e2e.py report --notify`.
+Runbook: `SKILLS.md` §11. Управление: `cronjob_manage` (list → pause/resume/run).
