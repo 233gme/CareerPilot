@@ -14,6 +14,17 @@ def test_relative_forms_unchanged():
     assert parse_relative_days("sometime") is None
 
 
+def test_russian_relative_forms():
+    # LinkedIn guest pages may render in RU locale
+    assert parse_relative_days("5 дней назад") == 5.0
+    assert parse_relative_days("1 день назад") == 1.0
+    assert parse_relative_days("2 дня назад") == 2.0
+    assert parse_relative_days("2 часа назад") == 2 / 24
+    assert parse_relative_days("2 недель назад") == 14.0
+    assert parse_relative_days("вчера") == 1.0
+    assert parse_relative_days("только что") == 0.0
+
+
 def test_iso_date_only():
     three_days_ago = (datetime.now(timezone.utc) - timedelta(days=3)).strftime("%Y-%m-%d")
     result = parse_relative_days(three_days_ago)

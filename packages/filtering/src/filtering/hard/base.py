@@ -50,6 +50,20 @@ def parse_relative_days(posted: str | None) -> float | None:
     low = text.lower()
     if "just posted" in low or "today" in low or "minute" in low:
         return 0.0
+    # Russian relative forms (LinkedIn guest pages may render in RU locale)
+    if "только что" in low or "сегодня" in low:
+        return 0.0
+    if "вчера" in low:
+        return 1.0
+    m = re.search(r"(\d+)\s*(час\w*|день|дня|дней|недел\w*)\s*назад", low)
+    if m:
+        value = int(m.group(1))
+        unit = m.group(2)
+        if unit.startswith("час"):
+            return value / 24.0
+        if unit.startswith("недел"):
+            return value * 7.0
+        return float(value)
     m = re.search(r"(\d+)\s*(hour|day|week)s?\s*ago", low)
     if m:
         value = int(m.group(1))

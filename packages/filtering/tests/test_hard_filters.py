@@ -21,6 +21,16 @@ def statuses(checks):
 
 # --- Upwork -----------------------------------------------------------------
 
+def test_upwork_posted_boundary():
+    # Freshness gate: within last 2 hours (user rule 2026-12-14)
+    checks = statuses(UpworkHardFilter().check(upwork_job(posted="2 hours ago"), UPWORK_RULES))
+    assert checks["posted_date"] == CheckStatus.PASSED
+    checks = statuses(UpworkHardFilter().check(upwork_job(posted="3 hours ago"), UPWORK_RULES))
+    assert checks["posted_date"] == CheckStatus.FAILED
+    checks = statuses(UpworkHardFilter().check(upwork_job(posted=None), UPWORK_RULES))
+    assert checks["posted_date"] == CheckStatus.UNKNOWN
+
+
 def test_upwork_all_pass():
     checks = UpworkHardFilter().check(upwork_job(), UPWORK_RULES)
     assert all(c.status == CheckStatus.PASSED for c in checks)

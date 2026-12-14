@@ -76,6 +76,20 @@ def day_count(cell: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
+def posted_max_days(cell: str) -> float | None:
+    """Parse a freshness threshold like 'last 2 hours' / 'last 3 days' → days."""
+    m = re.search(r"(\d+(?:\.\d+)?)\s*(hours?|days?|weeks?)\b", cell, re.IGNORECASE)
+    if not m:
+        return None
+    value = float(m.group(1))
+    unit = m.group(2).lower()
+    if unit.startswith("hour"):
+        return value / 24.0
+    if unit.startswith("week"):
+        return value * 7.0
+    return value
+
+
 def int_range(cell: str) -> tuple[int, int] | None:
     m = re.search(r"(\d+)\s*[-–]\s*(\d+)", cell)
     return (int(m.group(1)), int(m.group(2))) if m else None

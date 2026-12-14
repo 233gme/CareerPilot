@@ -1,4 +1,4 @@
-"""Upwork hard filters — rules from Config/Filters/UPWORK.md (7 criteria).
+"""Upwork hard filters — rules from Config/Filters/UPWORK.md (8 criteria).
 
 Field mapping (the only Upwork knowledge kept in Python):
   payment verified  → client.payment_verified (bool)
@@ -9,7 +9,9 @@ Field mapping (the only Upwork knowledge kept in Python):
   proposals         → job.proposals vs [rules.proposals_min, rules.proposals_max]
   duration          → job.duration; missing → passed (per MD);
                       "less than …" → failed; week/month keyword → passed
-No freshness criterion: UPWORK.md does not define one (confirmed by user).
+  posted date       → job.posted / job.time / job.date_posted via
+                      parse_relative_days vs rules.posted_max_days
+                      (freshness criterion added by user 2026-12-14: 2 hours)
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ from __future__ import annotations
 import re
 
 from ..models import CheckResult
-from .base import HardFilter, failed, passed, unknown
+from .base import HardFilter, failed, passed, parse_relative_days, unknown
 
 
 class UpworkHardFilter(HardFilter):
@@ -109,5 +111,15 @@ class UpworkHardFilter(HardFilter):
                 results.append(passed("duration", f"duration '{duration}'"))
             else:
                 results.append(unknown("duration", f"unrecognized duration: {duration}"))
+
+        # 8. Posted Date (freshness gate, user rule 2026-12-14)
+        posted = job.get("posted") or job.get("time") or job.get("date_posted")
+        days = parse_relative_days(posted)
+        if days is None:
+            results.append(unknown("posted_date", f"unparseable posted: {posted!r}"))
+        elif days <= rules.posted_max_days:
+            results.append(passed("posted_date", f"{days}d <= {rules.posted_max_days}d"))
+        else:
+            results.append(failed("posted_date", f"{days}d > {rules.posted_max_days}d"))
 
         return results

@@ -23,6 +23,7 @@ A job must pass all six filters. If any filter fails, skip the job.
 | 5 | Geo Block | The client's country is not `IN`, `PK`, `SY`, or `UA` | The client's country is `IN` (India), `PK` (Pakistan), `SY` (Syria), or `UA` (Ukraine) |
 | 6 | Proposals | 0–20 proposals, inclusive | More than 20 proposals |
 | 7 | Duration | If specified, the job duration is **one week or longer**. If not specified, this filter does not cause a skip. | The specified job duration is less than one week |
+| 8 | Posted Date | The job was posted within the last 2 hours | The job was posted more than 2 hours ago |
 """
 
 LINKEDIN_MD = """# LinkedIn — Hard Filters
@@ -99,6 +100,7 @@ def upwork_job(**overrides) -> dict:
             "hire_history": 3,
             "location": "US",
         },
+        "posted": "1 hour ago",
     }
     job.update(overrides)
     return job

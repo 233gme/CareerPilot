@@ -2,7 +2,7 @@
 
 Expected criteria (canonical MD is the source of truth):
 Payment Verified / Hire History / Budget - Hourly / Budget - Fixed Price /
-Geo Block / Proposals / Duration.
+Geo Block / Proposals / Duration / Posted Date.
 """
 
 from __future__ import annotations
@@ -10,7 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from .base import RulesError, country_codes, criteria_map, int_range, money, weeks_from_text
+from .base import (RulesError, country_codes, criteria_map, int_range,
+                   money, posted_max_days, weeks_from_text)
 
 EXPECTED = {
     "payment verified",
@@ -20,6 +21,7 @@ EXPECTED = {
     "geo block",
     "proposals",
     "duration",
+    "posted date",
 }
 
 
@@ -30,6 +32,7 @@ class UpworkRules:
     proposals_min: int
     proposals_max: int
     duration_min_weeks: int
+    posted_max_days: float
 
 
 def parse(text: str, path: Path | str) -> UpworkRules:
@@ -63,10 +66,16 @@ def parse(text: str, path: Path | str) -> UpworkRules:
     if weeks is None:
         raise RulesError(str(path), "Duration: no week threshold found")
 
+    posted_cells = cmap["posted date"]
+    posted_max = next((v for c in posted_cells if (v := posted_max_days(c)) is not None), None)
+    if posted_max is None:
+        raise RulesError(str(path), "Posted Date: no freshness threshold found")
+
     return UpworkRules(
         hourly_min=hourly_min,
         geo_blocked=frozenset(geo),
         proposals_min=props_range[0],
         proposals_max=props_range[1],
         duration_min_weeks=weeks,
+        posted_max_days=posted_max,
     )
