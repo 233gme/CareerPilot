@@ -31,8 +31,7 @@ A job must pass **both** filters. If either filter fails, skip the job.
 
 | # | Criterion | Pass | Skip |
 |---|---|---|---|
-| 1 | Location / Work Format | Utopia: any work format. Other countries: Remote with no geographic restrictions. | Outside Utopia: On-site or Hybrid; Remote restricted to working from any country other than Utopia. |
-| 2 | Posted Date | Posted within the last 3 days | Posted more than 3 days ago |
+| 1 | Posted Date | Posted within the last 3 days | Posted more than 3 days ago |
 """
 
 REMOTEOK_MD = """# RemoteOK — Hard Filters

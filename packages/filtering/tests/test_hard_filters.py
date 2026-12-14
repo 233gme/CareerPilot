@@ -83,18 +83,6 @@ def test_upwork_missing_data_is_unknown_not_passed():
 
 # --- LinkedIn ---------------------------------------------------------------
 
-def test_linkedin_home_any_format():
-    checks = statuses(LinkedInHardFilter().check(linkedin_job(country="Utopia", work_type="On-site"), LINKEDIN_RULES))
-    assert checks["location"] == CheckStatus.PASSED
-
-
-def test_linkedin_abroad_requires_remote():
-    checks = statuses(LinkedInHardFilter().check(linkedin_job(country="Poland", work_type="On-site"), LINKEDIN_RULES))
-    assert checks["location"] == CheckStatus.FAILED
-    checks = statuses(LinkedInHardFilter().check(linkedin_job(country="Poland", work_type="Remote"), LINKEDIN_RULES))
-    assert checks["location"] == CheckStatus.PASSED
-
-
 def test_linkedin_posted_boundary():
     checks = statuses(LinkedInHardFilter().check(linkedin_job(time="3 days ago"), LINKEDIN_RULES))
     assert checks["posted_date"] == CheckStatus.PASSED  # exactly 3 days
@@ -103,15 +91,9 @@ def test_linkedin_posted_boundary():
 
 
 def test_linkedin_missing_data_unknown():
+    # Decision 2026-12-14: single criterion (Posted Date); no time → Unknown
     checks = statuses(LinkedInHardFilter().check({"url": "x"}, LINKEDIN_RULES))
-    assert checks["location"] == CheckStatus.UNKNOWN
     assert checks["posted_date"] == CheckStatus.UNKNOWN
-
-
-def test_linkedin_abroad_missing_format_is_unknown():
-    # Decision 2026-12-12: no work format on card → Unknown → Pending, not Skip
-    checks = statuses(LinkedInHardFilter().check(linkedin_job(country="Poland", work_type=""), LINKEDIN_RULES))
-    assert checks["location"] == CheckStatus.UNKNOWN
 
 
 # --- RemoteOK / WWR ----------------------------------------------------------

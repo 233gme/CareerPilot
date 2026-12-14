@@ -22,7 +22,7 @@ Rules and thresholds live in configuration files, not in code and not in someone
 | Source | Method | Notes |
 |---|---|---|
 | Upwork | Opera CDP (logged-in session, through VPN) | client fields, budget, proposals tier; Fresh <2h |
-| LinkedIn | Opera CDP (guest API, direct) | guest markup; work format from job details |
+| LinkedIn | Opera CDP (guest API, direct) | guest markup; единый гейт: Posted Date |
 | RemoteOK | JSON API | location from feed |
 | We Work Remotely | RSS | location from `<region>` |
 
