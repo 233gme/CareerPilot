@@ -22,7 +22,7 @@ def test_parse_details_extracts_all_anchors():
     assert job["url"] == "https://www.linkedin.com/jobs/view/1"
     assert job["title"] == "Senior Backend Engineer"
     assert job["company"] == "Acme Corp"
-    assert job["time"] == "9 hours ago"
+    assert job["time"] == "Reposted 9 hours ago"
     assert job["applicants_text"] == "Over 100 applicants"
     assert job["work_type"] == "Remote"
     assert job["employment_type"] == "Full-time"
@@ -37,7 +37,7 @@ def test_parse_details_without_description_section():
     job = parse_details_html(html)
     assert job["title"] == "Ops Manager"
     assert job["company"] == "Beta"
-    assert job["time"] == "2 days ago"
+    assert job["time"] == "Posted 2 days ago"
     assert job["work_type"] == "Remote"
     assert "description" not in job
 
