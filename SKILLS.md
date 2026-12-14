@@ -273,7 +273,8 @@ Python получает только детерминированную част
 │       └── candidate_cv.md     ← резюме кандидата
 ├── Jobs/
 │   └── YYYY-MM-DD/             ← папка на дату (с 2026-12-10)
-│       └── HH-MM.md            ← отчёт cron-прогона (время начала)
+│       ├── HH-MM.md            ← отчёт cron-прогона (время начала)
+│       └── drafts/HH-MM/       ← cover letter-черновики прогона (с 2026-12-14)
 ├── Config/
 │   ├── settings.md             ← только общие настройки поиска
 │   ├── Filters/                ← платформенные MD: все Hard Filters (канон)
@@ -403,8 +404,14 @@ uv pip install -e .
 - Конкретные детали вакансии/компании/продукта использовать можно, только если они присутствуют в доступных материалах и подтверждены.
 - Запрещено выдумывать персонализацию ради «индивидуальности».
 
-### Для cron-задач (когда cron будет реализован)
-Текст cron-задачи обязан явно содержать: «прочитай Config/prompts/sys_prompt.md и user_prompt.md, заполни плейсхолдеры, сформируй письмо для Pass-вакансий, прогони write-like-human, передай черновики пользователю». Автоскиллов для этого недостаточно (эвристика загрузки скиллов не гарантирована).
+### Для cron-прогонов (подключено 2026-12-14)
+В промпте cron-задачи `90a786702564` шаг 6 явно описывает workflow: прочитать
+`Config/prompts/sys_prompt.md` и `user_prompt.md`, загрузить профиль и одно CV,
+заполнить плейсхолдеры, сформировать письмо для Pass-вакансий, прогони
+write-like-human, сохранить черновики в `Jobs/<YYYY-MM-DD>/drafts/<HH-MM>/<n>_<slug>.md`
+(HH-MM = время отчёта). Скилл `write-like-human` прикреплён к задаче явно
+(`skills` в cronjob) — эвристика загрузки скиллов не гарантирована.
+Автоскиллов для этого недостаточно (требование выше сохранено как правило).
 
 ## 10. Cloudflare-верификация и уведомления (правило 2026-12-12)
 
@@ -420,7 +427,7 @@ uv pip install -e .
 ## 11. Плановый прогон (Блок 3, 2026-12-13)
 
 - Hermes cronjob `90a786702564` «CareerPilot E2E run (90m)»: schedule `every 90m` (решение пользователя 2026-12-13: не 30 мин, а 1 ч 30 мин — согласуется с правилом свежести Upwork <2ч), workdir — репо, deliver local, catch_up true.
-- Порядок внутри прогона: проверка Opera CDP :9222 → запрос из `Config/settings.md` «Query-паттерны» (индекс = час суток mod длина списка) → `uv run python scripts/run_e2e.py fetch --limit 10 --query ...` → агент скорит каждого кандидата по `Config/MATCH_FILTER.md` (`uv run python -m filtering.cli score --url ... --match N [--reason ...]`) → `uv run python scripts/run_e2e.py report --notify`.
+- Порядок внутри прогона: проверка Opera CDP :9222 → запрос из `Config/settings.md` «Query-паттерны» (индекс = час суток mod длина списка) → `uv run python scripts/run_e2e.py fetch --limit 10 --query ...` → агент скорит каждого кандидата по `Config/MATCH_FILTER.md` (`uv run python -m filtering.cli score --url ... --match N [--reason ...]`) → `uv run python scripts/run_e2e.py report --notify` → cover letter-черновики для Pass-вакансий (`Jobs/<date>/drafts/<HH-MM>/`, скилл write-like-human прикреплён к задаче).
 - Локальный сервер моделей не используется: скоринг выполняет сам агент (Qwen) в контексте прогона; прогревы/загрузки моделей не нужны.
 - Фаза `report` сама пишет отчёт `Jobs/YYYY-MM-DD/HH-MM.md` и сама отправляет сводку в Telegram (`--notify`; `reporting.build_run_summary`).
 - При сбое любого шага агент отправляет `CareerPilot cron error: <причина>` через `notify`.

@@ -148,5 +148,7 @@ uv run pytest
 
 Прогоны ставятся как Hermes cronjob (пример расписания — каждые 90 минут):
 проверка CDP → ротация запроса из Query-паттернов `settings.md` →
-`run_e2e.py fetch` → скоринг кандидатов агентом → `run_e2e.py report --notify`.
+`run_e2e.py fetch` → скоринг кандидатов агентом → `run_e2e.py report --notify` →
+cover letter-черновики для Pass-вакансий (`Jobs/<date>/drafts/<HH-MM>/`,
+write-like-human; отправка только человеком).
 Runbook: `SKILLS.md` §11. Управление: `cronjob_manage` (list → pause/resume/run).
