@@ -22,11 +22,40 @@ def test_fetch_all_degraded_skips_browser_sources(monkeypatch):
     monkeypatch.setattr(rb, "fetch_remoteok", _stub([{"url": "ro"}]))
     monkeypatch.setattr(rb, "fetch_weworkremotely", _stub([{"url": "wwr"}]))
 
-    sources = asyncio.run(run_e2e.fetch_all("q", 1, browser=False))
+    sources, errors = asyncio.run(run_e2e.fetch_all("q", 1, browser=False))
     assert set(sources) == {"remoteok", "weworkremotely"}
+    assert errors == {}
 
-    sources = asyncio.run(run_e2e.fetch_all("q", 1, browser=True))
+    sources, errors = asyncio.run(run_e2e.fetch_all("q", 1, browser=True))
     assert set(sources) == {"upwork", "linkedin", "remoteok", "weworkremotely"}
+    assert errors == {}
+
+
+def test_failing_source_retried_once_then_skipped(monkeypatch):
+    import linkedin_mcp.tools.jobs as lj
+    import upwork_mcp.tools.jobs as uj
+    import upwork_mcp.tools.remote_boards as rb
+
+    attempts = {"n": 0}
+
+    async def dead(*args, **kwargs):
+        attempts["n"] += 1
+        raise ConnectionError("browser gone")
+
+    monkeypatch.setattr(uj, "search_jobs", dead)
+    monkeypatch.setattr(lj, "search_jobs", _stub([{"url": "li"}]))
+    monkeypatch.setattr(rb, "fetch_remoteok", _stub([{"url": "ro"}]))
+    monkeypatch.setattr(rb, "fetch_weworkremotely", _stub([{"url": "wwr"}]))
+    monkeypatch.setattr(run_e2e.asyncio, "sleep", _no_sleep)
+
+    sources, errors = asyncio.run(run_e2e.fetch_all("q", 1, browser=True))
+    assert attempts["n"] == 2  # exactly one retry
+    assert "upwork" not in sources and "upwork" in errors
+    assert set(sources) == {"linkedin", "remoteok", "weworkremotely"}
+
+
+async def _no_sleep(_seconds):
+    return None
 
 
 def test_ensure_opera_alive(monkeypatch):

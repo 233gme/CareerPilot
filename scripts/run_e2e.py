@@ -38,22 +38,56 @@ from filtering.scores import ScoreStore
 from reporting import ReportJob, build_run_summary, write_run_report
 
 
-async def fetch_all(query: str, limit: int, browser: bool = True) -> dict[str, list[dict]]:
+async def _fetch_with_retry(name: str, fn, attempts: int = 2):
+    """Fetch one source: one retry, then give up on it — the run continues."""
+    last: Exception | None = None
+    for attempt in range(1, attempts + 1):
+        try:
+            return await fn(), None
+        except Exception as exc:  # a failing source must never kill the run
+            last = exc
+            print(f"[{name}] attempt {attempt}/{attempts} failed: "
+                  f"{type(exc).__name__}: {exc}")
+            if attempt < attempts:
+                await asyncio.sleep(5)
+    return None, last
+
+
+async def fetch_all(
+    query: str, limit: int, browser: bool = True
+) -> tuple[dict[str, list[dict]], dict[str, str]]:
+    """Fetch all sources; returns (sources, errors).
+
+    Every source gets one retry; a source that keeps failing is reported in
+    `errors` and skipped — the remaining sources still run.
+    """
     from upwork_mcp.tools.jobs import JobSearchParams as UpworkParams
     from upwork_mcp.tools.jobs import search_jobs as upwork_search
     from upwork_mcp.tools.remote_boards import fetch_remoteok, fetch_weworkremotely
     from linkedin_mcp.tools.jobs import JobSearchParams as LinkedinParams
     from linkedin_mcp.tools.jobs import search_jobs as linkedin_search
 
-    sources: dict[str, list[dict]] = {}
+    tasks: list[tuple[str, object]] = []
     if browser:
-        sources["upwork"] = await upwork_search(UpworkParams(query=query, limit=limit))
-        sources["linkedin"] = await linkedin_search(
-            LinkedinParams(keywords=query, time_posted="past_week", limit=limit)
-        )
-    sources["remoteok"] = await fetch_remoteok(limit=limit * 4)
-    sources["weworkremotely"] = await fetch_weworkremotely(limit=limit * 4)
-    return sources
+        tasks.append(("upwork", lambda: upwork_search(UpworkParams(query=query, limit=limit))))
+        tasks.append((
+            "linkedin",
+            lambda: linkedin_search(
+                LinkedinParams(keywords=query, time_posted="past_week", limit=limit)
+            ),
+        ))
+    tasks.append(("remoteok", lambda: fetch_remoteok(limit=limit * 4)))
+    tasks.append(("weworkremotely", lambda: fetch_weworkremotely(limit=limit * 4)))
+
+    sources: dict[str, list[dict]] = {}
+    errors: dict[str, str] = {}
+    for name, fn in tasks:
+        result, exc = await _fetch_with_retry(name, fn)
+        if exc is not None:
+            errors[name] = f"{type(exc).__name__}: {exc}"
+        else:
+            sources[name] = result
+    return sources, errors
 
 
 def _browser_available() -> bool:
@@ -92,12 +126,17 @@ async def cmd_fetch(args) -> int:
             "CareerPilot: Opera CDP unavailable after restart — degraded run: "
             "RemoteOK + We Work Remotely only"
         )
-    sources = await fetch_all(args.query, args.limit, browser=browser_ok)
+    sources, fetch_errors = await fetch_all(args.query, args.limit, browser=browser_ok)
 
     store = DedupStore()
     pending_store = PendingStore()
     candidates: list[dict] = []
     summary: dict[str, dict[str, int]] = {}
+
+    for source, err in fetch_errors.items():
+        summary[source] = {"fetched": 0, "new": 0, "pass": 0, "skip": 0,
+                           "pending": 0, "candidate": 0, "error": 1}
+        print(f"[{source}] UNAVAILABLE after retry — moving on ({err[:80]})")
 
     for source, jobs in sources.items():
         if _is_cf(jobs):

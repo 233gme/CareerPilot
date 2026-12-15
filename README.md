@@ -30,6 +30,9 @@ Rules and thresholds live in configuration files, not in code and not in someone
 
 ```
 fetch (4 sources)
+  → per-source fault tolerance: one retry per source, then skip it (error=1
+    in the summary) and continue with the next source — no single service
+    can abort the run
   → CF-guard (Cloudflare/bot-challenge/soft-block: notification + 2 retries within 5 min)
   → dedup (dead_urls.json)
   → hard filters (rules from Obsidian Config/Filters/*.md, parsed at runtime)
