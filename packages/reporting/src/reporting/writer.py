@@ -2,16 +2,17 @@
 
 Format (user decision 2026-12-15):
 - ONE FILE per date (not a folder): Jobs/YYYY-MM-DD.md.
-- Frontmatter properties: date, created time, updated time, Vacancies
-  (total count) and per-platform counts (LinkedIn, Upwork, RemoteOK,
-  We Work Remotely).
+- Frontmatter properties: date, created time, Vacancies (total count) and
+  per-platform counts (LinkedIn, Upwork, RemoteOK, We Work Remotely), plus
+  one history property per run: key = run end time ("HH:MM"), value = how
+  many vacancies that run added to the file (0 for a zero-pass run).
 - One "## <Platform>" block per platform that has passed vacancies;
   platforms with nothing are omitted. Blocks separated by "---".
 - Item line: "- HH:MM [Title](url) — Match NN%", where HH:MM is the time
   the vacancy was found (run start time).
-- Runs APPEND to the existing file: created time stays, updated time and
-  counts refresh, duplicate URLs are skipped, within one run the best
-  matches go first.
+- Runs APPEND to the existing file: created time stays, counts refresh,
+  a history property is added, duplicate URLs are skipped, within one run
+  the best matches go first.
 
 Only passed (Pass) vacancies are written — skip/pending are tracked via
 dead_urls.json / pending.json and never reach the report. The date file is
@@ -72,16 +73,21 @@ class ReportJob:
         )
 
 
-def _parse_date_file(text: str) -> tuple[dict, dict[str, list[str]]]:
-    """Split an existing date file into (frontmatter, platform → item lines)."""
+def _parse_date_file(text: str) -> tuple[dict, list[tuple[str, int]], dict[str, list[str]]]:
+    """Split an existing date file into (frontmatter, history, platform blocks)."""
     fm: dict[str, str] = {}
+    history: list[tuple[str, int]] = []
     blocks: dict[str, list[str]] = {}
     if not text.startswith("---"):
-        return fm, blocks
+        return fm, history, blocks
     end = text.find("\n---", 3)
     if end == -1:
-        return fm, blocks
+        return fm, history, blocks
     for line in text[3:end].splitlines():
+        m = re.match(r'^"?(\d{2}:\d{2})"?\s*:\s*(\d+)\s*$', line)
+        if m:
+            history.append((m.group(1), int(m.group(2))))
+            continue
         if ":" in line:
             key, _, value = line.partition(":")
             fm[key.strip()] = value.strip().strip('"')
@@ -98,7 +104,7 @@ def _parse_date_file(text: str) -> tuple[dict, dict[str, list[str]]]:
         if src is None:
             continue
         blocks[src] = [ln for ln in lines[idx + 1:] if ln.startswith("- ")]
-    return fm, blocks
+    return fm, history, blocks
 
 
 def write_run_report(
@@ -116,10 +122,12 @@ def write_run_report(
     path = base / f"{date}.md"
     now = datetime.now()
 
-    fm, blocks = ({}, {})
+    fm: dict[str, str] = {}
+    history: list[tuple[str, int]] = []
+    blocks: dict[str, list[str]] = {}
     created = started_at.strftime("%H:%M")
     if path.exists():
-        fm, blocks = _parse_date_file(path.read_text(encoding="utf-8"))
+        fm, history, blocks = _parse_date_file(path.read_text(encoding="utf-8"))
         created = fm.get("created time") or created
 
     known_urls: set[str] = set()
@@ -128,12 +136,14 @@ def write_run_report(
             m = _URL_RE.search(ln)
             if m:
                 known_urls.add(m.group(1))
+    added = 0
     for job in sorted(jobs, key=lambda j: -j.match_percent):
         if job.source not in _LABELS:
             raise ValueError(f"unknown source in report: {job.source!r}")
         if job.url in known_urls:
             continue
         known_urls.add(job.url)
+        added += 1
         found = job.found_at or started_at.strftime("%H:%M")
         line = f"- {found} [{job.title}]({job.url}) — Match {job.match_percent:.0f}%"
         blocks.setdefault(job.source, []).append(line)
@@ -141,16 +151,27 @@ def write_run_report(
     counts = {src: len(lines) for src, lines in blocks.items() if lines}
     total = sum(counts.values())
 
+    # run history property: key = run end time, value = vacancies added by
+    # this run (delta; 0 for a zero-pass run)
+    entry = (now.strftime("%H:%M"), added)
+    for i, (t, _) in enumerate(history):
+        if t == entry[0]:
+            history[i] = entry
+            break
+    else:
+        history.append(entry)
+
     out = [
         "---",
         f"date: {date}",
         f"created time: {created}",
-        f"updated time: {now.strftime('%H:%M')}",
         f'Vacancies: "{total}"',
     ]
     for src, label in SOURCES:
         if counts.get(src):
             out.append(f"{label}: {counts[src]}")
+    for t, n in history:
+        out.append(f'"{t}": {n}')
     out.append("---")
 
     order = [src for src, _ in SOURCES if counts.get(src)]

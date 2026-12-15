@@ -1,5 +1,6 @@
 """Date-file report writer tests: Jobs/<date>.md (user decision 2026-12-15)."""
 
+import re
 from datetime import datetime
 
 import pytest
@@ -24,6 +25,8 @@ def test_creates_date_file_with_frontmatter_and_blocks(tmp_path):
     text = path.read_text(encoding="utf-8")
     assert text.startswith("---\ndate: 2026-12-15\ncreated time: 10:30\n")
     assert 'Vacancies: "2"' in text
+    assert "updated time" not in text
+    assert re.search(r'"\d{2}:\d{2}": 2', text)  # run history property
     assert "LinkedIn: 1" in text
     assert "Upwork: 1" in text
     body = text.split("---", 2)[2]
@@ -41,13 +44,25 @@ def test_zero_day_creates_file_without_blocks(tmp_path):
     assert path == tmp_path / "2026-12-15.md"
     text = path.read_text(encoding="utf-8")
     assert 'Vacancies: "0"' in text
+    assert re.search(r'"\d{2}:\d{2}": 0', text)  # zero-pass run history
     assert "## " not in text  # no platform blocks when nothing passed
     assert "LinkedIn" not in text
 
 
-def test_append_updates_counts_and_keeps_created_time(tmp_path):
+def test_append_updates_counts_and_keeps_created_time(tmp_path, monkeypatch):
+    import reporting.writer as w
+
+    class _FakeDT(datetime):
+        _now = datetime(2026, 12, 15, 10, 35)
+
+        @classmethod
+        def now(cls, tz=None):
+            return _FakeDT._now
+
+    monkeypatch.setattr(w, "datetime", _FakeDT)
     write_run_report([job(pct=74.0, url="u-li")], datetime(2026, 12, 15, 10, 30),
                      jobs_dir=tmp_path)
+    _FakeDT._now = datetime(2026, 12, 15, 14, 5)
     path = write_run_report(
         [job(pct=90.0, url="u-li2", found="14:05"),
          job(pct=70.0, url="u-up", source="upwork", found="14:05")],
@@ -59,7 +74,9 @@ def test_append_updates_counts_and_keeps_created_time(tmp_path):
     assert "LinkedIn: 2" in text
     assert "Upwork: 1" in text
     assert "created time: 10:30" in text  # first run time kept
-    assert "updated time:" in text
+    assert "updated time" not in text
+    entries = re.findall(r'^"(\d{2}:\d{2})": (\d+)$', text, re.M)
+    assert [n for _, n in entries] == ["1", "2"]  # delta per run
     li_block = text.split("## LinkedIn")[1].split("---")[0]
     assert li_block.index("Match 90%") < li_block.index("Match 74%")  # best first in run
 
