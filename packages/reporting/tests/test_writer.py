@@ -35,10 +35,14 @@ def test_creates_date_file_with_frontmatter_and_blocks(tmp_path):
     assert "---" in body  # separator between blocks
 
 
-def test_zero_day_creates_no_file(tmp_path):
+def test_zero_day_creates_file_without_blocks(tmp_path):
     started = datetime(2026, 12, 15, 10, 30)
-    assert write_run_report([], started, jobs_dir=tmp_path) is None
-    assert not (tmp_path / "2026-12-15.md").exists()
+    path = write_run_report([], started, jobs_dir=tmp_path)
+    assert path == tmp_path / "2026-12-15.md"
+    text = path.read_text(encoding="utf-8")
+    assert 'Vacancies: "0"' in text
+    assert "## " not in text  # no platform blocks when nothing passed
+    assert "LinkedIn" not in text
 
 
 def test_append_updates_counts_and_keeps_created_time(tmp_path):

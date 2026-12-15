@@ -31,10 +31,9 @@ def build_run_summary(
     for source, counts in summary.items():
         counts_str = " ".join(f"{k}={v}" for k, v in counts.items())
         lines.append(f"- {source}: {counts_str}")
-    lines.append(f"Pass: {len(report_items)}")
+    lines.append(f"Pass: {len(report_items)} | Report: ready")
     for item in report_items[:max_items]:
         lines.append(f"  - {item.title} — {item.match_percent:.0f}% ({item.source})")
     if len(report_items) > max_items:
         lines.append(f"  ... +{len(report_items) - max_items} more")
-    lines.append("report: ready")
     return "\n".join(lines)

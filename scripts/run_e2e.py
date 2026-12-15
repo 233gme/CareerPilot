@@ -12,8 +12,8 @@ Phase `report`: reads the run's candidates + Config/scores.json and resolves
   each decision (blocker/low Match → Skip, Match > threshold → Pass,
   unscored → Pending). Writes/append the passed jobs to
   <vault>/Agent/CareerPilot/Jobs/YYYY-MM-DD.md (one file per date,
-  appended across runs; a zero-pass day creates no file) and prints the
-  summary.
+  appended across runs; the first run of a day creates the file even with
+  zero passed jobs — frontmatter only) and prints the summary.
 
 No local model server: the LLM judgement lives in the Hermes Agent.
 

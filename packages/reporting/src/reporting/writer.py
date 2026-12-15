@@ -14,8 +14,9 @@ Format (user decision 2026-12-15):
   matches go first.
 
 Only passed (Pass) vacancies are written — skip/pending are tracked via
-dead_urls.json / pending.json and never reach the report. A day with zero
-passed vacancies produces no file at all.
+dead_urls.json / pending.json and never reach the report. The date file is
+created on the first run of the day even with zero passed vacancies
+(frontmatter only, no platform blocks).
 """
 
 from __future__ import annotations
@@ -104,11 +105,11 @@ def write_run_report(
     jobs: list[ReportJob],
     started_at: datetime,
     jobs_dir: Path | None = None,
-) -> Path | None:
-    """Append passed jobs to Jobs/<date>.md; returns the path or None.
+) -> Path:
+    """Append passed jobs to Jobs/<date>.md; returns the path.
 
-    None means there is nothing to write: no passed jobs and no existing
-    file for that date (a zero day produces no file).
+    The date file is created on the first run of the day even when there
+    are no passed jobs (frontmatter only, Vacancies: "0", no blocks).
     """
     base = Path(jobs_dir) if jobs_dir else resolve_jobs_dir()
     date = started_at.strftime("%Y-%m-%d")
@@ -139,8 +140,6 @@ def write_run_report(
 
     counts = {src: len(lines) for src, lines in blocks.items() if lines}
     total = sum(counts.values())
-    if total == 0 and not path.exists():
-        return None
 
     out = [
         "---",

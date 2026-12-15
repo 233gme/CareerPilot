@@ -25,8 +25,9 @@ def test_summary_header_and_sources():
     assert lines[1] == "2026-12-13 18:30 | query: backend"
     assert any(l.startswith("- upwork:") and "pass=1" in l for l in lines)
     assert any(l.startswith("- remoteok:") for l in lines)
-    assert "  - Job 0 — 80% (upwork)" in text
-    assert lines[-1] == "report: ready"
+    merged = "Pass: 1 | Report: ready"
+    assert merged in lines
+    assert lines[lines.index(merged) + 1] == "  - Job 0 — 80% (upwork)"
 
 
 def test_summary_counts_pass_through():
@@ -35,7 +36,7 @@ def test_summary_counts_pass_through():
     )
     assert "- weworkremotely:" in text
     assert "cf=1" in text
-    assert "Pass: 0" in text
+    assert "Pass: 0 | Report: ready" in text
 
 
 def test_summary_error_source_shown():
