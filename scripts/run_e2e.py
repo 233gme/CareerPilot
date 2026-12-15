@@ -38,7 +38,7 @@ from filtering.scores import ScoreStore
 from reporting import ReportJob, build_run_summary, write_run_report
 
 
-async def fetch_all(query: str, limit: int) -> dict[str, list[dict]]:
+async def fetch_all(query: str, limit: int, browser: bool = True) -> dict[str, list[dict]]:
     from upwork_mcp.tools.jobs import JobSearchParams as UpworkParams
     from upwork_mcp.tools.jobs import search_jobs as upwork_search
     from upwork_mcp.tools.remote_boards import fetch_remoteok, fetch_weworkremotely
@@ -46,13 +46,28 @@ async def fetch_all(query: str, limit: int) -> dict[str, list[dict]]:
     from linkedin_mcp.tools.jobs import search_jobs as linkedin_search
 
     sources: dict[str, list[dict]] = {}
-    sources["upwork"] = await upwork_search(UpworkParams(query=query, limit=limit))
-    sources["linkedin"] = await linkedin_search(
-        LinkedinParams(keywords=query, time_posted="past_week", limit=limit)
-    )
+    if browser:
+        sources["upwork"] = await upwork_search(UpworkParams(query=query, limit=limit))
+        sources["linkedin"] = await linkedin_search(
+            LinkedinParams(keywords=query, time_posted="past_week", limit=limit)
+        )
     sources["remoteok"] = await fetch_remoteok(limit=limit * 4)
     sources["weworkremotely"] = await fetch_weworkremotely(limit=limit * 4)
     return sources
+
+
+def _browser_available() -> bool:
+    """Ensure Opera with CDP via scripts/ensure_opera.py; False if still dead."""
+    import subprocess
+
+    script = Path(__file__).resolve().parent / "ensure_opera.py"
+    try:
+        result = subprocess.run(
+            [sys.executable, str(script)], timeout=120, check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return False
+    return result.returncode == 0
 
 
 def _is_cf(result: list[dict] | dict) -> bool:
@@ -67,7 +82,17 @@ def _runs_dir() -> Path:
 
 async def cmd_fetch(args) -> int:
     started_at = datetime.now()
-    sources = await fetch_all(args.query, args.limit)
+    browser_ok = _browser_available()
+    if not browser_ok:
+        print("[fetch] Opera CDP still dead after restart — degraded run "
+              "(remoteok + weworkremotely only)")
+        from notify import send_telegram
+
+        send_telegram(
+            "CareerPilot: Opera CDP unavailable after restart — degraded run: "
+            "RemoteOK + We Work Remotely only"
+        )
+    sources = await fetch_all(args.query, args.limit, browser=browser_ok)
 
     store = DedupStore()
     pending_store = PendingStore()

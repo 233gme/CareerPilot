@@ -45,6 +45,7 @@ line-length = 120
 
 [tool.pytest.ini_options]
 testpaths = [
+    "scripts",
     "packages/shared-browser/tests",
     "packages/upwork-mcp/tests",
     "packages/linkedin-mcp/tests",

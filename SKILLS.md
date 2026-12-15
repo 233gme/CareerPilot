@@ -10,7 +10,17 @@
 Chrome/Chromium **запрещены** для этого проекта. Всё только через Opera.
 Если Opera не запущена с CDP — сервер вернёт ошибку.
 
-### Запуск Opera с CDP
+### Запуск Opera с CDP (автовосстановление)
+
+Основной способ — `scripts/ensure_opera.py`: проверяет :9222; если порт мёртв,
+мягко закрывает Opera и перезапускает её с `--remote-debugging-port=9222`
+(дефолтный профиль: cookies, логины и правила Opera VPN сохраняются), ждёт CDP
+до ~45 с. rc 0 — браузер жив, rc 1 — всё ещё мёртв.
+Вызывается из шага 1 cron-прогона и из `run_e2e.py fetch`: если CDP мёртв даже
+после перезапуска — прогон НЕ прерывается, а переходит в degraded-режим
+(RemoteOK + We Work Remotely, без браузера) и шлёт Telegram-уведомление.
+
+Ручной запуск (fallback):
 ```bash
 # Остановить старые процессы
 pkill -f "Opera" 2>/dev/null
@@ -426,7 +436,7 @@ write-like-human, сохранить черновики в `Jobs/<YYYY-MM-DD>/dr
 ## 11. Плановый прогон (Блок 3, 2026-12-13)
 
 - Hermes cronjob `90a786702564` «CareerPilot E2E run (90m)»: schedule `every 90m` (решение пользователя 2026-12-13: не 30 мин, а 1 ч 30 мин — согласуется с правилом свежести Upwork <2ч), workdir — репо, deliver local, catch_up true.
-- Порядок внутри прогона: проверка Opera CDP :9222 → запрос из `Config/settings.md` «Query-паттерны» (индекс = час суток mod длина списка) → `uv run python scripts/run_e2e.py fetch --limit 10 --query ...` → агент скорит кандидатов И записи очереди со «awaiting agent score» (`filtering.cli score`) → `uv run python scripts/run_e2e.py report --notify` (фаза сама разрешает pending-очередь по скорам: Pass попадают в отчёт, Skip — в dead_urls) → cover letter-черновики для Pass-вакансий (`Jobs/<date>/drafts/<HH-MM>/`, скилл write-like-human прикреплён к задаче).
+- Порядок внутри прогона: `scripts/ensure_opera.py` (автоперезапуск Opera с CDP, если :9222 мёртв; rc 1 → degraded-режим fetch: remoteok + weworkremotely + notify, прогон не прерывается) → запрос из `Config/settings.md` «Query-паттерны» (индекс = час суток mod длина списка) → `uv run python scripts/run_e2e.py fetch --limit 10 --query ...` → агент скорит кандидатов И записи очереди со «awaiting agent score» (`filtering.cli score`) → `uv run python scripts/run_e2e.py report --notify` (фаза сама разрешает pending-очередь по скорам: Pass попадают в отчёт, Skip — в dead_urls) → cover letter-черновики для Pass-вакансий (`Jobs/<date>/drafts/<HH-MM>/`, скилл write-like-human прикреплён к задаче).
 - Локальный сервер моделей не используется: скоринг выполняет сам агент (Qwen) в контексте прогона; прогревы/загрузки моделей не нужны.
 - Фаза `report` сама пишет/дополняет файл дня `Jobs/YYYY-MM-DD.md` и сама отправляет сводку в Telegram (`--notify`; `reporting.build_run_summary`).
 - При сбое любого шага агент отправляет `CareerPilot cron error: <причина>` через `notify`.

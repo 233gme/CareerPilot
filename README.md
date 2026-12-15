@@ -84,6 +84,15 @@ uv sync
 
 ### 2. Start Opera with CDP port 9222
 
+Auto-recovery: `scripts/ensure_opera.py` checks :9222 and, when the port is
+dead, quits Opera and relaunches it with `--remote-debugging-port=9222`
+(default profile: cookies, logins and Opera VPN rules survive). The cron run
+and the fetch phase call it; if CDP is still dead after the restart, the run
+degrades to RemoteOK + We Work Remotely (no browser) and sends a Telegram
+notification instead of aborting.
+
+Manual start (fallback):
+
 ```bash
 pkill -f "Opera.app/Contents/MacOS/Opera" 2>/dev/null; sleep 1
 "/Applications/Opera.app/Contents/MacOS/Opera" \
