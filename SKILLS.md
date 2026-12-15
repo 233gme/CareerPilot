@@ -41,9 +41,16 @@ source .venv/bin/activate
 # upwork-mcp (:8931)
 python -m upwork_mcp.server --http --port 8931
 
-# linkedin-mcp (:8932)
-python -m linkedin_mcp.server --http --port 8932
+# linkedin-mcp (:8932) — standalone FastAPI file (порт зашит в сервере)
+uv run python packages/linkedin-mcp/src/server.py
 ```
+
+### Единая команда запуска/остановки
+`scripts/careerpilot.sh {start|stop|status}` — единая точка управления стеком:
+- **start** — Opera CDP :9222 (`ensure_opera.py`) + MCP-серверы :8931/:8932 + `hermes cron resume 90a786702564`;
+- **stop** — `hermes cron pause` + остановка MCP-серверов + полный выход из Opera;
+- **status** — состояние всех трёх слоёв (CDP / порты / cron).
+Ручной прогон (fetch → score → report, README §4) скриптом не затрагивается.
 
 ### Проверка работы
 ```bash

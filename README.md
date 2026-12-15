@@ -107,7 +107,15 @@ curl -s http://127.0.0.1:9222/json/version   # check: JSON response = ok
 
 Upwork opens through Opera VPN, LinkedIn directly (split tunneling in the Opera VPN settings). The Upwork session has to be logged in manually.
 
-### 3. Manual run (two phases)
+### 3. Unified start/stop
+
+`scripts/careerpilot.sh start|stop|status` controls the whole stack in one
+command: start brings up Opera with CDP (:9222), both MCP servers (:8931,
+:8932) and resumes the cron job; stop pauses cron, stops the MCP servers and
+quits Opera; status prints the state of all three layers. Manual two-phase
+runs (next section) are independent of this script.
+
+### 4. Manual run (two phases)
 
 ```bash
 # phase 1: fetch → dedup → hard filters; prints candidates for scoring
@@ -122,14 +130,14 @@ uv run python scripts/run_e2e.py report --notify
 
 Result: report `Jobs/YYYY-MM-DD.md` in the vault (Pass only, one file per date), skip URLs in `dead_urls.json`, pending in `pending.json`, scores in `Config/scores.json`.
 
-### 4. Tests
+### 5. Tests
 
 ```bash
 uv run pytest
 ```
 
-Env-test failures (`test_browser`, `test_filter_qwen`) are expected without Opera/LLM.
+Browser tests skip themselves when Opera CDP :9222 is down, so the suite is green without a live environment.
 
-### 5. Scheduled runs (cron)
+### 6. Scheduled runs (cron)
 
 Runs are set up as a Hermes cronjob (example schedule: every 90 minutes): CDP check → query rotation from the Query patterns in `settings.md` → `run_e2e.py fetch` → agent scores candidates → `run_e2e.py report --notify` → cover letter drafts for Pass vacancies (`Jobs/<date>/drafts/<HH-MM>/`, write-like-human; sending is done by a person only). Runbook: `SKILLS.md` §11. Management: `cronjob_manage` (list → pause/resume/run).
