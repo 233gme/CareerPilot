@@ -272,9 +272,8 @@ Python получает только детерминированную част
 │   └── cv/
 │       └── candidate_cv.md     ← резюме кандидата
 ├── Jobs/
-│   └── YYYY-MM-DD/             ← папка на дату (с 2026-12-10)
-│       ├── HH-MM.md            ← отчёт cron-прогона (время начала)
-│       └── drafts/HH-MM/       ← cover letter-черновики прогона (с 2026-12-14)
+│   ├── YYYY-MM-DD.md           ← файл на дату, дозапись между прогонами (с 2026-12-15)
+│   └── <YYYY-MM-DD>/drafts/HH-MM/  ← cover letter-черновики прогона
 ├── Config/
 │   ├── settings.md             ← только общие настройки поиска
 │   ├── Filters/                ← платформенные MD: все Hard Filters (канон)
@@ -429,7 +428,7 @@ write-like-human, сохранить черновики в `Jobs/<YYYY-MM-DD>/dr
 - Hermes cronjob `90a786702564` «CareerPilot E2E run (90m)»: schedule `every 90m` (решение пользователя 2026-12-13: не 30 мин, а 1 ч 30 мин — согласуется с правилом свежести Upwork <2ч), workdir — репо, deliver local, catch_up true.
 - Порядок внутри прогона: проверка Opera CDP :9222 → запрос из `Config/settings.md` «Query-паттерны» (индекс = час суток mod длина списка) → `uv run python scripts/run_e2e.py fetch --limit 10 --query ...` → агент скорит кандидатов И записи очереди со «awaiting agent score» (`filtering.cli score`) → `uv run python scripts/run_e2e.py report --notify` (фаза сама разрешает pending-очередь по скорам: Pass попадают в отчёт, Skip — в dead_urls) → cover letter-черновики для Pass-вакансий (`Jobs/<date>/drafts/<HH-MM>/`, скилл write-like-human прикреплён к задаче).
 - Локальный сервер моделей не используется: скоринг выполняет сам агент (Qwen) в контексте прогона; прогревы/загрузки моделей не нужны.
-- Фаза `report` сама пишет отчёт `Jobs/YYYY-MM-DD/HH-MM.md` и сама отправляет сводку в Telegram (`--notify`; `reporting.build_run_summary`).
+- Фаза `report` сама пишет/дополняет файл дня `Jobs/YYYY-MM-DD.md` и сама отправляет сводку в Telegram (`--notify`; `reporting.build_run_summary`).
 - При сбое любого шага агент отправляет `CareerPilot cron error: <причина>` через `notify`.
 - Управление: `cronjob_manage` list → pause/resume/run/remove (id не угадывать, сначала list).
 - **iCloud dataless-риск**: vault-файлы могут быть dataless-стабами → `OSError: Resource deadlock avoided` при чтении. Шаг 0 прогона: `brctl download "<vault>/Config"`. Ручной прогон: тот же brctl перед стартом.

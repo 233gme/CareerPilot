@@ -10,8 +10,10 @@ Phase `fetch`: fetch (4 sources) → dedup → hard filters (deterministic Pytho
 
 Phase `report`: reads the run's candidates + Config/scores.json and resolves
   each decision (blocker/low Match → Skip, Match > threshold → Pass,
-  unscored → Pending). Writes the run report (passed jobs only) to
-  <vault>/Agent/CareerPilot/Jobs/YYYY-MM-DD/HH-MM.md and prints the summary.
+  unscored → Pending). Writes/append the passed jobs to
+  <vault>/Agent/CareerPilot/Jobs/YYYY-MM-DD.md (one file per date,
+  appended across runs; a zero-pass day creates no file) and prints the
+  summary.
 
 No local model server: the LLM judgement lives in the Hermes Agent.
 
@@ -163,7 +165,9 @@ def cmd_report(args) -> int:
         summary.setdefault(source, {"fetched": 0, "new": 0, "pass": 0, "skip": 0,
                                     "pending": 0, "candidate": 0})
         summary[source][status] = summary[source].get(status, 0) + 1
-        report_item = ReportJob.from_decision(decision.to_dict(), job)
+        report_item = ReportJob.from_decision(
+            decision.to_dict(), job, found_at=started_at.strftime("%H:%M")
+        )
         if report_item is not None:
             report_items.append(report_item)
         print(f"[{source}] {status.upper():7s} {str(job.get('title'))[:60]} "
@@ -185,7 +189,9 @@ def cmd_report(args) -> int:
         summary.setdefault(source, {"fetched": 0, "new": 0, "pass": 0, "skip": 0,
                                     "pending": 0, "candidate": 0})
         summary[source][status] = summary[source].get(status, 0) + 1
-        report_item = ReportJob.from_decision(decision.to_dict(), job)
+        report_item = ReportJob.from_decision(
+            decision.to_dict(), job, found_at=started_at.strftime("%H:%M")
+        )
         if report_item is not None:
             report_items.append(report_item)
         print(f"[{source}] {status.upper():7s} (pending resolved) "
@@ -198,14 +204,16 @@ def cmd_report(args) -> int:
     print("\n=== REPORT SUMMARY ===")
     for source, counts in summary.items():
         print(f"  {source}: {counts}")
-    print(f"  report: {report_path}")
+    print(f"  report: {report_path or 'none (0 passed)'}")
     print(f"  passed into report: {len(report_items)}")
 
     if args.notify:
         from notify import send_telegram
 
         text = build_run_summary(
-            summary, report_items, str(report_path), started_at, query=meta.get("query")
+            summary, report_items,
+            str(report_path) if report_path else "no report (0 passed)",
+            started_at, query=meta.get("query")
         )
         ok = send_telegram(text)
         print(f"  notify: {'sent' if ok else 'FAILED'}")

@@ -2,10 +2,12 @@
 
 Input JSON: list of filtering decisions (filter_job(...).to_dict() shape)
 paired with job data, or a pre-built list of report items:
-    [{"source": "upwork", "title": "...", "url": "...", "match_percent": 92}, ...]
+    [{"source": "upwork", "title": "...", "url": "...", "match_percent": 92,
+      "found_at": "10:30"}, ...]
 
-Writes Jobs/YYYY-MM-DD/HH-MM.md (HH-MM = run start time) and prints the path.
-Cron calls this after search → dedup → filter; pass only Pass decisions.
+Appends passed jobs to Jobs/<YYYY-MM-DD>.md (one file per date) and prints
+the path. Cron calls this after search → dedup → filter; pass only Pass
+decisions.
 """
 
 from __future__ import annotations
@@ -29,10 +31,14 @@ def _load_items(payload) -> list[ReportJob]:
                     title=entry.get("title", ""),
                     url=entry.get("url", ""),
                     match_percent=float(entry["match_percent"]),
+                    found_at=entry.get("found_at", ""),
                 )
             )
         elif "decision" in entry and "job" in entry:
-            job = ReportJob.from_decision(entry["decision"], entry["job"])
+            job = ReportJob.from_decision(
+                entry["decision"], entry["job"],
+                found_at=entry.get("found_at", ""),
+            )
             if job:
                 items.append(job)
         else:

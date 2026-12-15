@@ -1,18 +1,27 @@
-"""Cron run report writer.
+"""Daily jobs report writer — Jobs/YYYY-MM-DD.md, appended across runs.
 
-Structure (user decision 2026-12-10):
-    Jobs/YYYY-MM-DD/HH-MM.md
-where HH-MM is the run START time (local). Each cron run creates a new file.
+Format (user decision 2026-12-15):
+- ONE FILE per date (not a folder): Jobs/YYYY-MM-DD.md.
+- Frontmatter properties: date, created time, updated time, Vacancies
+  (total count) and per-platform counts (LinkedIn, Upwork, RemoteOK,
+  We Work Remotely).
+- One "## <Platform>" block per platform that has passed vacancies;
+  platforms with nothing are omitted. Blocks separated by "---".
+- Item line: "- HH:MM [Title](url) — Match NN%", where HH:MM is the time
+  the vacancy was found (run start time).
+- Runs APPEND to the existing file: created time stays, updated time and
+  counts refresh, duplicate URLs are skipped, within one run the best
+  matches go first.
 
-Only passed (Pass) vacancies go into the report — skip/pending are tracked
-via dead_urls.json / pending.json and are NOT written here. Per source, jobs
-are listed under a "Match (70-100%)" group, sorted by match percent descending
-so the best matches are on top.
+Only passed (Pass) vacancies are written — skip/pending are tracked via
+dead_urls.json / pending.json and never reach the report. A day with zero
+passed vacancies produces no file at all.
 """
 
 from __future__ import annotations
 
 import os
+import re
 import tempfile
 from dataclasses import dataclass
 from datetime import datetime
@@ -20,15 +29,16 @@ from pathlib import Path
 
 from .config import resolve_jobs_dir
 
-# Canonical source order and headings (канон формата отчёта живёт здесь)
+# Canonical source order and labels (канон формата отчёта живёт здесь)
 SOURCES: list[tuple[str, str]] = [
-    ("linkedin", "🔵 LinkedIn"),
-    ("upwork", "🟣 Upwork"),
-    ("remoteok", "🌐 RemoteOK"),
-    ("weworkremotely", "📡 We Work Remotely"),
+    ("linkedin", "LinkedIn"),
+    ("upwork", "Upwork"),
+    ("remoteok", "RemoteOK"),
+    ("weworkremotely", "We Work Remotely"),
 ]
 
-EMPTY_SOURCE_NOTE = "_Нет подходящих вакансий_"
+_LABELS = dict(SOURCES)
+_URL_RE = re.compile(r"\]\(([^)]+)\)")
 
 
 @dataclass(frozen=True)
@@ -37,9 +47,12 @@ class ReportJob:
     title: str
     url: str
     match_percent: float
+    found_at: str = ""  # HH:MM — time the vacancy was found (run start)
 
     @classmethod
-    def from_decision(cls, decision_dict: dict, job: dict) -> "ReportJob | None":
+    def from_decision(
+        cls, decision_dict: dict, job: dict, found_at: str = ""
+    ) -> "ReportJob | None":
         """Build a report item from a filtering decision + job dict.
 
         Returns None for anything that is not a Pass (skip/pending never
@@ -54,83 +67,113 @@ class ReportJob:
             title=str(job.get("title") or decision_dict.get("url") or "unknown"),
             url=str(decision_dict.get("url") or job.get("url") or ""),
             match_percent=float(match) if match is not None else 0.0,
+            found_at=found_at,
         )
 
 
-def render_report(jobs: list[ReportJob], started_at: datetime) -> str:
-    date = started_at.strftime("%Y-%m-%d")
-    time = started_at.strftime("%H:%M")
-
-    by_source: dict[str, list[ReportJob]] = {key: [] for key, _ in SOURCES}
-    for job in jobs:
-        if job.source not in by_source:
-            raise ValueError(f"unknown source in report: {job.source!r}")
-        by_source[job.source].append(job)
-
-    lines = [
-        "---",
-        f'title: "Jobs run — {date} {time}"',
-        f"date: {date}",
-        f"time: {time}",
-        "source: cron_run",
-        "---",
-        "",
-        f"# Jobs — {date} {time}",
-        "",
-        "## Related",
-        "- [[../../Profile/profile|Профиль]]",
-        "- [[../../Config/settings|Настройки]]",
-        "",
-        "## Source",
-        f"- **Run started:** {time} (local)",
-        f"- **Vacancies passed:** {len(jobs)}",
-        "",
-        "---",
-        "",
-    ]
-
-    for key, heading in SOURCES:
-        lines.append(f"## {heading}")
-        lines.append("")
-        lines.append("### ✅ Match (70–100%)")
-        lines.append("")
-        items = sorted(by_source[key], key=lambda j: j.match_percent, reverse=True)
-        if not items:
-            lines.append(EMPTY_SOURCE_NOTE)
-        else:
-            for job in items:
-                lines.append(f"- [{job.title}]({job.url}) — Match {job.match_percent:.0f}%")
-        lines.append("")
-        lines.append("---")
-        lines.append("")
-
-    return "\n".join(lines).rstrip() + "\n"
+def _parse_date_file(text: str) -> tuple[dict, dict[str, list[str]]]:
+    """Split an existing date file into (frontmatter, platform → item lines)."""
+    fm: dict[str, str] = {}
+    blocks: dict[str, list[str]] = {}
+    if not text.startswith("---"):
+        return fm, blocks
+    end = text.find("\n---", 3)
+    if end == -1:
+        return fm, blocks
+    for line in text[3:end].splitlines():
+        if ":" in line:
+            key, _, value = line.partition(":")
+            fm[key.strip()] = value.strip().strip('"')
+    body = text[end + 4:]
+    for chunk in body.split("\n---\n"):
+        lines = chunk.splitlines()
+        idx = 0
+        while idx < len(lines) and not lines[idx].strip():
+            idx += 1
+        if idx >= len(lines) or not lines[idx].strip().startswith("## "):
+            continue
+        label = lines[idx].strip()[3:].strip()
+        src = next((k for k, v in _LABELS.items() if v == label), None)
+        if src is None:
+            continue
+        blocks[src] = [ln for ln in lines[idx + 1:] if ln.startswith("- ")]
+    return fm, blocks
 
 
 def write_run_report(
     jobs: list[ReportJob],
     started_at: datetime,
     jobs_dir: Path | None = None,
-) -> Path:
-    """Write the run report; returns the created file path.
+) -> Path | None:
+    """Append passed jobs to Jobs/<date>.md; returns the path or None.
 
-    File name = run start time HH-MM.md; if a file already exists (two runs
-    in the same minute), a -2, -3, ... suffix is added.
+    None means there is nothing to write: no passed jobs and no existing
+    file for that date (a zero day produces no file).
     """
     base = Path(jobs_dir) if jobs_dir else resolve_jobs_dir()
-    day_dir = base / started_at.strftime("%Y-%m-%d")
-    day_dir.mkdir(parents=True, exist_ok=True)
+    date = started_at.strftime("%Y-%m-%d")
+    path = base / f"{date}.md"
+    now = datetime.now()
 
-    stem = started_at.strftime("%H-%M")
-    path = day_dir / f"{stem}.md"
-    suffix = 2
-    while path.exists():
-        path = day_dir / f"{stem}-{suffix}.md"
-        suffix += 1
+    fm, blocks = ({}, {})
+    created = started_at.strftime("%H:%M")
+    if path.exists():
+        fm, blocks = _parse_date_file(path.read_text(encoding="utf-8"))
+        created = fm.get("created time") or created
 
-    content = render_report(jobs, started_at)
-    # Atomic write (same pattern as dedup/pending)
-    fd, tmp = tempfile.mkstemp(dir=str(day_dir), suffix=".tmp")
+    known_urls: set[str] = set()
+    for lines in blocks.values():
+        for ln in lines:
+            m = _URL_RE.search(ln)
+            if m:
+                known_urls.add(m.group(1))
+    for job in sorted(jobs, key=lambda j: -j.match_percent):
+        if job.source not in _LABELS:
+            raise ValueError(f"unknown source in report: {job.source!r}")
+        if job.url in known_urls:
+            continue
+        known_urls.add(job.url)
+        found = job.found_at or started_at.strftime("%H:%M")
+        line = f"- {found} [{job.title}]({job.url}) — Match {job.match_percent:.0f}%"
+        blocks.setdefault(job.source, []).append(line)
+
+    counts = {src: len(lines) for src, lines in blocks.items() if lines}
+    total = sum(counts.values())
+    if total == 0 and not path.exists():
+        return None
+
+    out = [
+        "---",
+        f"date: {date}",
+        f"created time: {created}",
+        f"updated time: {now.strftime('%H:%M')}",
+        f'Vacancies: "{total}"',
+    ]
+    for src, label in SOURCES:
+        if counts.get(src):
+            out.append(f"{label}: {counts[src]}")
+    out.append("---")
+
+    order = [src for src, _ in SOURCES if counts.get(src)]
+    match_re = re.compile(r"— Match (\d+)%")
+
+    def _match_value(ln: str) -> float:
+        m = match_re.search(ln)
+        return float(m.group(1)) if m else 0.0
+
+    for i, src in enumerate(order):
+        lines = sorted(blocks[src], key=_match_value, reverse=True)
+        out.append("")
+        out.append(f"## {_LABELS[src]}")
+        out.append("")
+        out.extend(lines)
+        if i != len(order) - 1:
+            out.append("")
+            out.append("---")
+
+    content = "\n".join(out) + "\n"
+    base.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(base), suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(content)

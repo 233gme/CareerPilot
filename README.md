@@ -36,7 +36,7 @@ fetch (4 sources)
   → Match: the agent (Qwen) scores candidates against Config/MATCH_FILTER.md
     (weights and threshold from that file; recording via filtering.cli score)
   → statuses Pass / Skip / Pending
-  → report Jobs/YYYY-MM-DD/HH-MM.md (Pass only, Match 70-100%)
+  → report Jobs/YYYY-MM-DD.md (Pass only, Match 70-100%, one file per date)
   → Telegram summary (notify)
 ```
 
@@ -108,7 +108,7 @@ uv run python -m filtering.cli score --url <url> --match <N> [--reason "..."]
 uv run python scripts/run_e2e.py report --notify
 ```
 
-Result: report `Jobs/YYYY-MM-DD/HH-MM.md` in the vault (Pass only), skip URLs in `dead_urls.json`, pending in `pending.json`, scores in `Config/scores.json`.
+Result: report `Jobs/YYYY-MM-DD.md` in the vault (Pass only, one file per date), skip URLs in `dead_urls.json`, pending in `pending.json`, scores in `Config/scores.json`.
 
 ### 4. Tests
 

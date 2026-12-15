@@ -1,94 +1,95 @@
-"""Reporting writer tests: structure, sorting, naming, collisions, Pass-only rule."""
+"""Date-file report writer tests: Jobs/<date>.md (user decision 2026-12-15)."""
 
 from datetime import datetime
 
 import pytest
 
 from reporting.cli import _load_items, main
-from reporting.writer import SOURCES, ReportJob, render_report, write_run_report
+from reporting.writer import SOURCES, ReportJob, write_run_report
 
 
-def job(source="upwork", title="T", url="https://x", pct=80.0):
-    return ReportJob(source=source, title=title, url=url, match_percent=pct)
+def job(source="linkedin", title="A", url="u1", pct=80.0, found="10:30"):
+    return ReportJob(source=source, title=title, url=url, match_percent=pct, found_at=found)
 
 
-def test_file_name_is_run_start_time(tmp_path):
-    started = datetime(2026, 12, 10, 14, 30)
-    path = write_run_report([job()], started, jobs_dir=tmp_path)
-    assert path == tmp_path / "2026-12-10" / "14-30.md"
-    assert path.exists()
+def test_creates_date_file_with_frontmatter_and_blocks(tmp_path):
+    started = datetime(2026, 12, 15, 10, 30)
+    path = write_run_report(
+        [job(pct=74.0, url="u-li", found="23:05"),
+         job(pct=81.0, url="u-up", source="upwork", found="10:30")],
+        started, jobs_dir=tmp_path,
+    )
+    assert path == tmp_path / "2026-12-15.md"
+    assert path is not None
+    text = path.read_text(encoding="utf-8")
+    assert text.startswith("---\ndate: 2026-12-15\ncreated time: 10:30\n")
+    assert 'Vacancies: "2"' in text
+    assert "LinkedIn: 1" in text
+    assert "Upwork: 1" in text
+    body = text.split("---", 2)[2]
+    assert "RemoteOK" not in body  # platforms with nothing get no block
+    assert "We Work Remotely" not in body
+    assert "- 23:05 [A](u-li) — Match 74%" in text
+    assert "- 10:30 [A](u-up) — Match 81%" in text
+    assert "✅" not in text
+    assert "---" in body  # separator between blocks
 
 
-def test_collision_gets_suffix(tmp_path):
-    started = datetime(2026, 12, 10, 14, 30)
-    p1 = write_run_report([job(title="A")], started, jobs_dir=tmp_path)
-    p2 = write_run_report([job(title="B")], started, jobs_dir=tmp_path)
-    assert p1.name == "14-30.md"
-    assert p2.name == "14-30-2.md"
-    p3 = write_run_report([job(title="C")], started, jobs_dir=tmp_path)
-    assert p3.name == "14-30-3.md"
+def test_zero_day_creates_no_file(tmp_path):
+    started = datetime(2026, 12, 15, 10, 30)
+    assert write_run_report([], started, jobs_dir=tmp_path) is None
+    assert not (tmp_path / "2026-12-15.md").exists()
 
 
-def test_frontmatter_and_related_depth(tmp_path):
-    started = datetime(2026, 12, 10, 14, 30)
-    content = render_report([job()], started)
-    assert 'title: "Jobs run — 2026-12-10 14:30"' in content
-    assert "date: 2026-12-10" in content
-    assert "time: 14:30" in content
-    assert "source: cron_run" in content
-    # Jobs/<date>/<time>.md → two levels up to Agent/CareerPilot
-    assert "[[../../Profile/profile|" in content
-    assert "[[../../Config/settings|" in content
+def test_append_updates_counts_and_keeps_created_time(tmp_path):
+    write_run_report([job(pct=74.0, url="u-li")], datetime(2026, 12, 15, 10, 30),
+                     jobs_dir=tmp_path)
+    path = write_run_report(
+        [job(pct=90.0, url="u-li2", found="14:05"),
+         job(pct=70.0, url="u-up", source="upwork", found="14:05")],
+        datetime(2026, 12, 15, 14, 5), jobs_dir=tmp_path,
+    )
+    assert path is not None
+    text = path.read_text(encoding="utf-8")
+    assert 'Vacancies: "3"' in text
+    assert "LinkedIn: 2" in text
+    assert "Upwork: 1" in text
+    assert "created time: 10:30" in text  # first run time kept
+    assert "updated time:" in text
+    li_block = text.split("## LinkedIn")[1].split("---")[0]
+    assert li_block.index("Match 90%") < li_block.index("Match 74%")  # best first in run
 
 
-def test_sorted_by_match_descending(tmp_path):
-    started = datetime(2026, 12, 10, 14, 30)
-    jobs = [job(title="low", pct=73), job(title="high", pct=92), job(title="mid", pct=81)]
-    content = render_report(jobs, started)
-    upwork_section = content.split("## 🟣 Upwork")[1].split("## 🌐")[0]
-    positions = [upwork_section.index(t) for t in ("high", "mid", "low")]
-    assert positions == sorted(positions)  # 92 → 81 → 73 order in text
+def test_duplicate_url_skipped(tmp_path):
+    write_run_report([job(url="u-li", pct=74.0)], datetime(2026, 12, 15, 10, 30),
+                     jobs_dir=tmp_path)
+    path = write_run_report(
+        [job(url="u-li", pct=99.0, found="12:00")],
+        datetime(2026, 12, 15, 12, 0), jobs_dir=tmp_path,
+    )
+    assert path is not None
+    text = path.read_text(encoding="utf-8")
+    assert text.count("u-li") == 1
+    assert 'Vacancies: "1"' in text
 
 
-def test_all_sources_present_even_when_empty(tmp_path):
-    started = datetime(2026, 12, 10, 14, 30)
-    content = render_report([job(source="linkedin")], started)
-    for key, heading in SOURCES:
-        assert f"## {heading}" in content
-    assert content.count("_Нет подходящих вакансий_") == 3  # all but linkedin
-
-
-def test_empty_run_creates_file_with_zero(tmp_path):
-    started = datetime(2026, 12, 10, 14, 30)
-    path = write_run_report([], started, jobs_dir=tmp_path)
-    content = path.read_text(encoding="utf-8")
-    assert "**Vacancies passed:** 0" in content
-    assert path.exists()
-
-
-def test_match_group_heading_and_percent_format(tmp_path):
-    started = datetime(2026, 12, 10, 14, 30)
-    content = render_report([job(pct=92.4)], started)
-    assert "### ✅ Match (70–100%)" in content
-    assert "— Match 92%" in content
-
-
-def test_unknown_source_raises():
+def test_unknown_source_raises(tmp_path):
     with pytest.raises(ValueError, match="unknown source"):
-        render_report([job(source="rabota")], datetime(2026, 12, 10, 14, 30))
+        write_run_report([job(source="rabota")], datetime(2026, 12, 15, 10, 30),
+                         jobs_dir=tmp_path)
 
 
-def test_from_decision_pass_only():
+def test_from_decision_pass_only_and_found_at():
     decision = {
         "status": "pass",
         "source": "upwork",
         "url": "https://u/1",
         "match": {"match_percent": 88.0},
     }
-    item = ReportJob.from_decision(decision, {"title": "Backend Dev"})
+    item = ReportJob.from_decision(decision, {"title": "Backend Dev"}, found_at="09:00")
     assert item is not None
-    assert (item.source, item.title, item.match_percent) == ("upwork", "Backend Dev", 88.0)
-
+    assert (item.source, item.title, item.match_percent, item.found_at) == (
+        "upwork", "Backend Dev", 88.0, "09:00")
     for status in ("skip", "pending"):
         assert ReportJob.from_decision({**decision, "status": status}, {"title": "x"}) is None
 
@@ -108,15 +109,14 @@ def test_cli_load_items_drops_non_pass(tmp_path, monkeypatch):
 
 
 def test_cli_writes_via_env(tmp_path, monkeypatch, capsys):
-    import reporting.config as cfg
-
     monkeypatch.setenv("CAREERPILOT_CONFIG_DIR", str(tmp_path / "Config"))
     (tmp_path / "Config").mkdir()
-    payload = [{"source": "upwork", "title": "A", "url": "https://u", "match_percent": 90}]
+    payload = [{"source": "upwork", "title": "A", "url": "https://u",
+                "match_percent": 90, "found_at": "14:30"}]
     file = tmp_path / "in.json"
     file.write_text(__import__("json").dumps(payload), encoding="utf-8")
     rc = main(["write", "--file", str(file), "--started-at", "2026-12-10T14:30:00"])
     out = capsys.readouterr().out.strip()
     assert rc == 0
-    assert out == str(tmp_path / "Jobs" / "2026-12-10" / "14-30.md")
-    assert (tmp_path / "Jobs" / "2026-12-10" / "14-30.md").exists()
+    assert out == str(tmp_path / "Jobs" / "2026-12-10.md")
+    assert (tmp_path / "Jobs" / "2026-12-10.md").exists()
