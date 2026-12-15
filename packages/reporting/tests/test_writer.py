@@ -27,8 +27,8 @@ def test_creates_date_file_with_frontmatter_and_blocks(tmp_path):
     assert 'Vacancies: "2"' in text
     assert "updated time" not in text
     assert re.search(r'"\d{2}:\d{2}": 2', text)  # run history property
-    assert "LinkedIn: 1" in text
-    assert "Upwork: 1" in text
+    assert "LinkedIn: 1" not in text  # no per-platform counts in frontmatter
+    assert "Upwork: 1" not in text
     body = text.split("---", 2)[2]
     assert "RemoteOK" not in body  # platforms with nothing get no block
     assert "We Work Remotely" not in body
@@ -71,8 +71,8 @@ def test_append_updates_counts_and_keeps_created_time(tmp_path, monkeypatch):
     assert path is not None
     text = path.read_text(encoding="utf-8")
     assert 'Vacancies: "3"' in text
-    assert "LinkedIn: 2" in text
-    assert "Upwork: 1" in text
+    assert "LinkedIn: 2" not in text
+    assert "Upwork: 1" not in text
     assert "created time: 10:30" in text  # first run time kept
     assert "updated time" not in text
     entries = re.findall(r'^"(\d{2}:\d{2})": (\d+)$', text, re.M)

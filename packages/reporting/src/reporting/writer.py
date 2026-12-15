@@ -3,9 +3,10 @@
 Format (user decision 2026-12-15):
 - ONE FILE per date (not a folder): Jobs/YYYY-MM-DD.md.
 - Frontmatter properties: date, created time, Vacancies (total count) and
-  per-platform counts (LinkedIn, Upwork, RemoteOK, We Work Remotely), plus
   one history property per run: key = run end time ("HH:MM"), value = how
   many vacancies that run added to the file (0 for a zero-pass run).
+  Per-platform counts are NOT stored (user decision 2026-12-15); the
+  platform blocks in the body carry that information.
 - One "## <Platform>" block per platform that has passed vacancies;
   platforms with nothing are omitted. Blocks separated by "---".
 - Item line: "- HH:MM [Title](url) — Match NN%", where HH:MM is the time
@@ -167,9 +168,6 @@ def write_run_report(
         f"created time: {created}",
         f'Vacancies: "{total}"',
     ]
-    for src, label in SOURCES:
-        if counts.get(src):
-            out.append(f"{label}: {counts[src]}")
     for t, n in history:
         out.append(f'"{t}": {n}')
     out.append("---")
