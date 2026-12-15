@@ -169,6 +169,29 @@ def cmd_report(args) -> int:
         print(f"[{source}] {status.upper():7s} {str(job.get('title'))[:60]} "
               f"| match={(decision.to_dict().get('match') or {}).get('match_percent')}")
 
+    # Resolve the pending queue: entries that already carry an agent score
+    # are decided here (scores recorded between runs by the agent).
+    # Resolved entries leave the queue; Skip URLs go to dead_urls; Pass
+    # items join this run's report. Still-unscored entries stay pending.
+    for entry in pending_store.entries():
+        job, source = entry.get("job") or {}, entry.get("source", "")
+        url = entry.get("url", "")
+        decision = filter_job(job, source=source, scores=scores)
+        status = decision.status.value
+        if status not in ("pass", "skip"):
+            continue
+        pending_store.remove(url)
+        store.mark_seen([url])
+        summary.setdefault(source, {"fetched": 0, "new": 0, "pass": 0, "skip": 0,
+                                    "pending": 0, "candidate": 0})
+        summary[source][status] = summary[source].get(status, 0) + 1
+        report_item = ReportJob.from_decision(decision.to_dict(), job)
+        if report_item is not None:
+            report_items.append(report_item)
+        print(f"[{source}] {status.upper():7s} (pending resolved) "
+              f"{str(job.get('title'))[:60]} "
+              f"| match={(decision.to_dict().get('match') or {}).get('match_percent')}")
+
     store.save()
     report_path = write_run_report(report_items, started_at)
 
