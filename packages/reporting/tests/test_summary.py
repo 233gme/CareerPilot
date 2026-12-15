@@ -1,4 +1,4 @@
-"""build_run_summary: Telegram summary format for cron runs (Блок 3)."""
+"""build_run_summary: Telegram summary format (user decision 2026-12-15)."""
 
 from datetime import datetime
 
@@ -19,21 +19,32 @@ def test_summary_header_and_sources():
         "upwork": {"fetched": 5, "new": 2, "pass": 1, "skip": 1, "pending": 0},
         "remoteok": {"fetched": 20, "new": 3, "pass": 0, "skip": 3, "pending": 0},
     }
-    text = build_run_summary(summary, _items(1), "Jobs/2026-12-13/18-30.md", STARTED, query="backend")
+    text = build_run_summary(summary, _items(1), "Jobs/2026-12-13.md", STARTED, query="backend")
     lines = text.splitlines()
-    assert lines[0] == "CareerPilot run 2026-12-13 18:30 | query: backend"
-    assert any(l.startswith("🟣 upwork:") and "pass=1" in l for l in lines)
-    assert any(l.startswith("🌐 remoteok:") for l in lines)
-    assert lines[-1] == "report: Jobs/2026-12-13/18-30.md"
+    assert lines[0] == "CareerPilot - done"
+    assert lines[1] == "2026-12-13 18:30 | query: backend"
+    assert any(l.startswith("- upwork:") and "pass=1" in l for l in lines)
+    assert any(l.startswith("- remoteok:") for l in lines)
+    assert "  - Job 0 — 80% (upwork)" in text
+    assert lines[-1] == "report: ready"
 
 
-def test_summary_unknown_source_icon_and_counts():
+def test_summary_counts_pass_through():
     text = build_run_summary(
         {"weworkremotely": {"fetched": 4, "cf": 1}}, [], "p.md", STARTED
     )
-    assert "📡 weworkremotely:" in text
+    assert "- weworkremotely:" in text
     assert "cf=1" in text
     assert "Pass: 0" in text
+
+
+def test_summary_error_source_shown():
+    text = build_run_summary(
+        {"upwork": {"fetched": 0, "new": 0, "pass": 0, "skip": 0,
+                    "pending": 0, "candidate": 0, "error": 1}},
+        [], "p.md", STARTED,
+    )
+    assert "- upwork:" in text and "error=1" in text
 
 
 def test_summary_truncates_long_pass_list():
@@ -44,4 +55,4 @@ def test_summary_truncates_long_pass_list():
 
 def test_summary_without_query_has_no_query_suffix():
     text = build_run_summary({}, [], "p.md", STARTED)
-    assert text.splitlines()[0] == "CareerPilot run 2026-12-13 18:30"
+    assert text.splitlines()[1] == "2026-12-13 18:30"
