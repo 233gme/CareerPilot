@@ -295,26 +295,19 @@ Python получает только детерминированную част
 └── _archive/                   ← старые версии
 ```
 
-### Wikilinks в шаблонах
+### Wikilinks в заметках Jobs
 ```markdown
 ## Related
-- [[../../Profile/profile|Профиль]]   ← из Jobs/<date>/<time>.md — два уровня вверх
-- [[../../Config/settings|Настройки]]
+- [[../Profile/profile|Профиль]]   ← из Jobs/<date>.md — один уровень вверх
+- [[../Config/settings|Настройки]]
 ```
 
-### Отчёт cron-прогона (пакет `reporting`, с 2026-12-10)
-- Структура: `Jobs/YYYY-MM-DD/HH-MM.md`, где HH-MM — **время начала** прогона (местное). Каждый cron создаёт новый файл; коллизия (два прогона в минуту) → суффикс `-2`.
-- Содержимое: **только Pass-вакансии**, сгруппированные по источникам (LinkedIn 🔵 / Upwork 🟣 / RemoteOK 🌐 / WWR 📡), внутри — группа `### ✅ Match (70–100%)`, отсортирована по Match% по убыванию.
-- Skip/Pending в отчёт **не попадают** (dead_urls.json / Config/pending.json).
-- Запись:
-  ```python
-  from reporting import ReportJob, write_run_report
-  items = [ReportJob.from_decision(d.to_dict(), job) for d, job in zip(decisions, jobs)]
-  items = [i for i in items if i]           # только Pass
-  path = write_run_report(items, started_at)  # started_at = время начала прогона
-  ```
-- CLI для cron: `uv run python -m reporting.cli write --file decisions.json --started-at <ISO>` (JSON: список `{source, title, url, match_percent}` или `{"decision": ..., "job": ...}`).
-- Тесты: `uv run pytest packages/reporting/tests -q` (11 тестов).
+### Отчёт cron-прогона (пакет `reporting`, формат с 2026-12-15)
+- **Один файл на дату** `Jobs/YYYY-MM-DD.md`; прогоны **дозаписывают** в него: `created time` фиксируется один раз, `Vacancies: "N"` (сумма) обновляется, на каждый прогон добавляется свойство истории `"HH:MM": N` (время окончания прогона, сколько вакансий он добавил); дубли URL пропускаются. Первый прогон дня создаёт файл даже при нуле Pass (frontmatter-only, без блоков).
+- Тело: блок `## <Площадка>` **только** с Pass-вакансиями (площадки без вакансий не создаются), блоки разделены `---`; строка вакансии `- HH:MM [Title](url) — Match NN%`; внутри блока сортировка по Match по убыванию. Счётчиков по площадкам в frontmatter нет.
+- Skip/Pending в отчёт **не попадают** (dead_urls.json / pending.json).
+- Канон формата — код `reporting/writer.py` + тесты; шаблон в vault (`Jobs/_templates/`) удалён по решению пользователя 2026-12-15.
+- Тесты: `uv run pytest packages/reporting/tests -q` (14 тестов).
 
 ### Миграция (2026-12-09)
 | Было | Стало |
@@ -323,7 +316,7 @@ Python получает только детерминированную част
 | `CV/` | `Profile/cv/` |
 | `Opportunities/` | `Jobs/` |
 | `Knowledge Base/` | `Config/` |
-| `templates/` | `Jobs/_templates/` |
+| `templates/` | `Jobs/_templates/` (удалён 2026-12-15) |
 | `logs/`, `rejected/`, `suitable/` | удалены (пустые) |
 
 ### Дедупликация (пакет `dedup`)

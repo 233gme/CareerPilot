@@ -1,7 +1,7 @@
 [project]
 name = "reporting"
 version = "0.1.0"
-description = "Cron run reports for CareerPilot: Jobs/YYYY-MM-DD/HH-MM.md with passed vacancies"
+description = "Daily jobs reports for CareerPilot: Jobs/YYYY-MM-DD.md (one file per date, appended across runs)"
 requires-python = ">=3.11"
 dependencies = []
 

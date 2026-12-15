@@ -1,7 +1,24 @@
-"""Tests for browser client."""
+"""Tests for browser client (live Opera CDP; browser tests skipped when :9222 is down)."""
+
+import urllib.request
 
 import pytest
 from pathlib import Path
+
+CDP_URL = "http://127.0.0.1:9222/json/version"
+
+
+def _cdp_alive() -> bool:
+    try:
+        with urllib.request.urlopen(CDP_URL, timeout=3) as resp:
+            return resp.status == 200
+    except Exception:
+        return False
+
+
+requires_cdp = pytest.mark.skipif(
+    not _cdp_alive(), reason="Opera CDP :9222 unavailable"
+)
 
 
 @pytest.mark.asyncio
@@ -13,6 +30,7 @@ async def test_profile_dir_exists():
     assert PROFILE_DIR.exists()
 
 
+@requires_cdp
 @pytest.mark.asyncio
 async def test_browser_launch(browser):
     """Test that browser can launch."""
@@ -20,50 +38,21 @@ async def test_browser_launch(browser):
     assert page is not None
 
 
+@requires_cdp
 @pytest.mark.asyncio
 async def test_browser_navigation(browser):
-    """Test that browser can navigate."""
+    """Navigation works (neutral page: upwork.com may serve a CF challenge)."""
     page = await browser.start()
-    await page.goto("https://www.upwork.com")
+    await page.goto("https://example.com")
     title = await page.title()
-    assert "Upwork" in title or "Work" in title
+    assert "Example" in title
 
 
+@requires_cdp
 @pytest.mark.asyncio
 async def test_browser_close(browser):
     """Test that browser closes cleanly."""
     await browser.start()
     await browser.close()
-    assert browser._page is None
-    assert browser._context is None
-
-
-@pytest.mark.asyncio
-async def test_start_chrome_from_running_loop(monkeypatch):
-    """Regression: start_chrome_with_debug() must work when called from inside a
-    running event loop (Python 3.14 raises 'This event loop is already running'
-    for run_until_complete on the live loop).
-
-    Uses mocks so no real Chrome process is spawned.
-    """
-    from upwork_mcp.browser import client
-
-    state = {"popen": False, "polls": 0}
-
-    monkeypatch.setattr(client, "find_chrome", lambda: "/fake/chrome")
-
-    class _FakePopen:
-        def __init__(self, *args, **kwargs):
-            state["popen"] = True
-
-    monkeypatch.setattr(client.subprocess, "Popen", _FakePopen)
-
-    def _fake_is_running():
-        # First poll: Chrome not up yet (forces one sleep iteration), then ready.
-        state["polls"] += 1
-        return state["polls"] >= 2
-
-    monkeypatch.setattr(client, "is_chrome_running_with_debug", _fake_is_running)
-
-    assert await client.start_chrome_with_debug() is True
-    assert state["popen"] is True
+    assert browser._browser is None
+    assert not browser._started

@@ -56,7 +56,7 @@ CareerPilot/
 │   ├── shared-browser/         ← shared CDP client (Opera) + cloudflare guard
 │   ├── dedup/                  ← URL deduplication (dead_urls.json)
 │   ├── filtering/              ← multi-level filtering (MD hard filters + agent-scored Match)
-│   ├── reporting/              ← run reports (Jobs/YYYY-MM-DD/HH-MM.md)
+│   ├── reporting/              ← run reports (Jobs/YYYY-MM-DD.md)
 │   ├── notify/                 ← Telegram notifications
 │   ├── upwork-mcp/             ← upwork MCP server (:8931)
 │   └── linkedin-mcp/           ← linkedin MCP server (:8932)
