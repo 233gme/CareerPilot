@@ -26,6 +26,6 @@ build/
 # Personal data — not for public repo
 IDEA.md
 
-# IDE
 .idea/
 .vscode/
+.hermes/

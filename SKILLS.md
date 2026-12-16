@@ -444,3 +444,9 @@ write-like-human, сохранить черновики в `Jobs/<YYYY-MM-DD>/dr
 - Управление: `cronjob_manage` list → pause/resume/run/remove (id не угадывать, сначала list).
 - **iCloud dataless-риск**: vault-файлы могут быть dataless-стабами → `OSError: Resource deadlock avoided` при чтении. Шаг 0 прогона: `brctl download "<vault>/Config"`. Ручной прогон: тот же brctl перед стартом.
 - **dedup и чтение**: `OSError` при чтении ≠ повреждение — файл НЕ переименовывается, `save()` отклоняется (история сохраняется); `JSONDecodeError` → `.bak` + свежее состояние. История dead_urls восстановлена union'ом cur+bak (134 URL, 2026-12-13).
+
+## 12. Privacy-gate (SC-006 / FR-014, 2026-12-15)
+
+- Ручной запуск: `scripts/check_privacy.sh` — скан Git-tracked-файлов (`git ls-files`, checker исключает себя по пути) на категории: имя/фамилия кандидата, email, телефон, хэндл Telegram-бота (общая форма `<…>_hermes_bot`), Telegram bot token. stdout: категория, количество, имена файлов — значения совпадений НЕ печатаются. Exit 0 — чисто, 1 — найдены совпадения.
+- Опциональный pytest-gate: `CAREERPILOT_PRIVACY_GATE=1 uv run pytest scripts/test_privacy_scan.py -q` (без env-переменной тест пропускается, дефолтный suite не затрагивается). Покрывает: детект фейкового идентификатора, область = tracked-файлы, отсутствие self-match, чистоту реального дерева.
+- Чувствительные литералы в checker собираются на рантайме (полные идентификаторы в tracked-файле не хранятся); allowlist путей отсутствует, кроме самоисключения checker'а.

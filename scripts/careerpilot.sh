@@ -61,7 +61,7 @@ cmd_stop() {
 
     echo "== MCP servers =="
     pkill -f "upwork_mcp.server" 2>/dev/null && echo "upwork-mcp stopped" || echo "upwork-mcp not running"
-    pkill -f "linkedin_mcp.server" 2>/dev/null && echo "linkedin-mcp stopped" || echo "linkedin-mcp not running"
+    pkill -f "linkedin-mcp/src/server.py" 2>/dev/null && echo "linkedin-mcp stopped" || echo "linkedin-mcp not running"
 
     echo "== Opera =="
     osascript -e 'tell application "Opera" to quit' >/dev/null 2>&1
