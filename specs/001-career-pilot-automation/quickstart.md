@@ -15,7 +15,7 @@
 uv run pytest -q
 ```
 
-**Expected**: 136 passed, 0 failed, 0 errors при выключенном CDP (browser-тесты скипаются).
+**Expected**: 192 passed, 7 skipped, 0 failed при выключенном CDP (skipif: browser-тесты Opera CDP и privacy-gate opt-in).
 
 ## V2. Stack status (FR-010, B9)
 
@@ -56,4 +56,4 @@ uv run python scripts/run_e2e.py report --run-dir <run dir> --notify
 ## Out of scope for this guide
 
 - Черновики cover letter (FR-008 target, B14 unverified): валидировать на первом Pass-дне (Q4) — появление `Jobs/<date>/drafts/<HH-MM>/<n>_<slug>.md`.
-- Открытые пункты C/E (Q1/Q2): вне текущего scope acceptance.
+- Открытые пункты C/E (Q1/Q2): пункт C закрыт 2026-12-16 (этапы 2–7: Pending на fetch, Recovery-sweep, журнал разрешений); пункт E — вне текущего scope acceptance.

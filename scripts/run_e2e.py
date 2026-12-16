@@ -32,10 +32,14 @@ from datetime import datetime
 from pathlib import Path
 
 from dedup import DedupStore
-from filtering import PendingStore, filter_job
+from dedup.store import normalize_url
+from filtering import PendingStore, ResolvedError, ResolvedStore, filter_job
 from filtering.config import resolve_config_dir
 from filtering.scores import ScoreStore
 from reporting import ReportJob, build_run_summary, write_run_report
+
+# Recovery-sweep window: how many recent run dirs are scanned per report.
+SWEEP_RUNS_LIMIT = 50
 
 
 async def _fetch_with_retry(name: str, fn, attempts: int = 2):
@@ -114,6 +118,54 @@ def _runs_dir() -> Path:
     return resolve_config_dir() / "runs"
 
 
+def _recovery_sweep(pending_store, resolved_store, runs_root: Path) -> int:
+    """Variant D: re-queue hard-pass candidates missing from Pending AND Resolved.
+
+    Scans the newest SWEEP_RUNS_LIMIT run dirs. Missing/broken candidates.json
+    artifacts are skipped with diagnostics. When the resolved journal is
+    unreadable the sweep is disabled entirely: without it the resolved state
+    cannot be verified and re-queueing could resurrect resolved vacancies.
+    Idempotent: URLs already queued are skipped, so repeat reports add nothing.
+    """
+    if resolved_store.unreadable:
+        print("  sweep disabled: resolved journal unreadable — "
+              "cannot verify resolved state safely")
+        return 0
+    run_dirs = (
+        sorted(runs_root.glob("*"), reverse=True)[:SWEEP_RUNS_LIMIT]
+        if runs_root.exists() else []
+    )
+    queue_urls = {
+        normalize_url(str(e.get("url") or "")) for e in pending_store.entries()
+    }
+    recovered = 0
+    for run_dir in run_dirs:
+        cand_path = run_dir / "candidates.json"
+        if not cand_path.exists():
+            if run_dir.is_dir():
+                print(f"  sweep: skip {run_dir.name}: candidates.json missing")
+            continue
+        try:
+            candidates = json.loads(cand_path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError) as exc:
+            print(f"  sweep: skip {run_dir.name}: unreadable candidates.json ({exc})")
+            continue
+        if not isinstance(candidates, list):
+            print(f"  sweep: skip {run_dir.name}: candidates.json is not a list")
+            continue
+        for item in candidates:
+            job = (item or {}).get("job") or {}
+            source = (item or {}).get("source") or ""
+            url = str(job.get("url") or "")
+            key = normalize_url(url)
+            if not url or key in queue_urls or resolved_store.contains(url):
+                continue
+            pending_store.add(job, source, "match", ["recovered: awaiting agent score"])
+            queue_urls.add(key)
+            recovered += 1
+    return recovered
+
+
 async def cmd_fetch(args) -> int:
     started_at = datetime.now()
     browser_ok = _browser_available()
@@ -160,9 +212,18 @@ async def cmd_fetch(args) -> int:
                 source_seen.append(url)
                 print(f"[{source}] SKIP    {str(job.get('title'))[:60]}")
             elif status == "pending" and stage == "match":
-                # hard-passed, waiting for the agent's Match score
+                # hard-passed, waiting for the agent's Match score:
+                # mirror into Pending BEFORE the URL goes to Seen (defect C).
+                # Pending persists per add(), so a crash after this point
+                # still leaves the candidate in the queue.
                 counts["candidate"] += 1
                 candidates.append({"job": job, "source": source})
+                try:
+                    pending_store.add(job, source, stage, decision.reasons)
+                except Exception as exc:
+                    print(f"[{source}] WARN: pending add failed for {url[:60]}: "
+                          f"{exc}; URL left unseen for refetch")
+                    continue
                 source_seen.append(url)
                 print(f"[{source}] CANDIDATE {str(job.get('title'))[:60]} → agent score")
             elif status == "pending":
@@ -172,10 +233,29 @@ async def cmd_fetch(args) -> int:
             else:
                 counts[status] += 1
 
-        store.mark_seen(source_seen)
+        try:
+            store.mark_seen(source_seen)
+        except OSError as exc:
+            print(f"[{source}] WARN: mark_seen failed: {exc}; queued URLs stay safe")
         summary[source] = counts
 
-    store.save()
+    try:
+        store.save()
+    except OSError as exc:
+        print(f"WARN: seen store save failed: {exc}; queued URLs stay safe "
+              "(seen will be rebuilt on the next fetch)")
+
+    overflow = pending_store.overflow_count()
+    if overflow:
+        try:
+            from notify import send_telegram
+
+            send_telegram(
+                f"CareerPilot: pending queue overflow — {overflow} entries above "
+                "warning threshold (nothing evicted)"
+            )
+        except Exception:
+            pass  # fails-soft: overflow notice must never kill the fetch
 
     run_dir = _runs_dir() / started_at.strftime("%Y-%m-%d_%H-%M")
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -214,18 +294,63 @@ def cmd_report(args) -> int:
 
     scores = ScoreStore().by_url()
     pending_store = PendingStore()
+    resolved_store = ResolvedStore()
+    overflow = pending_store.overflow_count()
+    if overflow:
+        print(
+            f"  pending overflow: {overflow} entries above warning threshold "
+            "(nothing evicted)"
+        )
     store = DedupStore()
+
+    recovered = _recovery_sweep(pending_store, resolved_store, _runs_dir())
+    if recovered:
+        print(f"  sweep: recovered {recovered} candidate(s) into pending")
     report_items: list[ReportJob] = []
     summary: dict[str, dict[str, int]] = {
         src: dict(counts) for src, counts in meta["summary"].items()
     }
+    queued = {
+        normalize_url(str(e.get("url") or "")) for e in pending_store.entries()
+    }
 
     for item in candidates:
         job, source = item["job"], item["source"]
+        url = str(job.get("url", ""))
+        if resolved_store.contains(url):
+            print(f"[{source}] RESOLVED {str(job.get('title'))[:60]} "
+                  "(already in resolved journal — not re-queued)")
+            continue
         decision = filter_job(job, source=source, scores=scores)
         status = decision.status.value
         if status == "pending":
-            pending_store.add(job, source, decision.stage, decision.reasons)
+            key = normalize_url(url)
+            if key not in queued:
+                pending_store.add(job, source, decision.stage, decision.reasons)
+                queued.add(key)
+        else:
+            # Journal first: the resolution must be persisted before the
+            # candidate is reported/seen, otherwise a crash here loses it.
+            try:
+                resolved_store.add(
+                    url, status, run_dir=run_dir.name, source=source,
+                    stage=decision.stage,
+                    match_percent=decision.match.match_percent if decision.match else None,
+                    reason="; ".join(decision.reasons),
+                )
+            except (OSError, ResolvedError) as exc:
+                print(
+                    f"[{source}] WARNING resolved journal write failed for "
+                    f"{url}: {exc} — candidate re-queued for safety"
+                )
+                key = normalize_url(url)
+                if key not in queued:
+                    pending_store.add(
+                        job, source, decision.stage,
+                        [f"resolved journal write failed: {exc}"],
+                    )
+                    queued.add(key)
+                continue
         summary.setdefault(source, {"fetched": 0, "new": 0, "pass": 0, "skip": 0,
                                     "pending": 0, "candidate": 0})
         summary[source][status] = summary[source].get(status, 0) + 1
@@ -247,6 +372,21 @@ def cmd_report(args) -> int:
         decision = filter_job(job, source=source, scores=scores)
         status = decision.status.value
         if status not in ("pass", "skip"):
+            continue
+        # Journal before removal: never drop a Pending entry whose resolution
+        # could not be persisted.
+        try:
+            resolved_store.add(
+                url, status, run_dir=run_dir.name, source=source,
+                stage=decision.stage,
+                match_percent=decision.match.match_percent if decision.match else None,
+                reason="; ".join(decision.reasons),
+            )
+        except (OSError, ResolvedError) as exc:
+            print(
+                f"[{source}] WARNING resolved journal write failed for "
+                f"{url}: {exc} — entry kept in pending"
+            )
             continue
         pending_store.remove(url)
         store.mark_seen([url])
@@ -277,7 +417,7 @@ def cmd_report(args) -> int:
         text = build_run_summary(
             summary, report_items,
             str(report_path) if report_path else "no report (0 passed)",
-            started_at, query=meta.get("query")
+            started_at, query=meta.get("query"), overflow=overflow
         )
         ok = send_telegram(text)
         print(f"  notify: {'sent' if ok else 'FAILED'}")

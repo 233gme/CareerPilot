@@ -12,6 +12,7 @@ from .models import CheckResult, CheckStatus, DecisionStatus, FilterDecision, Ma
 from .parser.base import RulesError
 from .pending import PendingStore
 from .registry import UnknownSourceError
+from .resolved import ResolvedError, ResolvedStore
 from .scores import ScoreError, ScoreStore
 
 __all__ = [
@@ -26,6 +27,8 @@ __all__ = [
     "parse_match_rules",
     "RulesError",
     "PendingStore",
+    "ResolvedError",
+    "ResolvedStore",
     "ScoreError",
     "ScoreStore",
     "UnknownSourceError",

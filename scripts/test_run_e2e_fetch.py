@@ -140,6 +140,9 @@ def test_cmd_fetch_summary_error_flag_and_terminal_skip(monkeypatch, tmp_path, n
         def add(self, *args, **kwargs):
             pass
 
+        def overflow_count(self):
+            return 0
+
     monkeypatch.setattr(run_e2e, "DedupStore", FakeDedup)
     monkeypatch.setattr(run_e2e, "PendingStore", FakePending)
 
@@ -171,3 +174,171 @@ def test_cmd_fetch_summary_error_flag_and_terminal_skip(monkeypatch, tmp_path, n
     assert decision.status.value == "skip"
     assert decision.stage == "hard"
     assert seen == ["https://wwr.example/job/1"]
+
+
+def test_fetch_overflow_notifies_fails_soft(monkeypatch, tmp_path, no_sleep):
+    """Pending over the warning threshold: fetch survives, overflow notified."""
+    import filtering.pending as pp
+    import upwork_mcp.tools.remote_boards as rb
+
+    cfg = tmp_path / "Config"
+    (cfg / "Filters").mkdir(parents=True)
+    (cfg / "Filters" / "WE_WORK_REMOTELY.md").write_text(WWR_MD, encoding="utf-8")
+    runs = tmp_path / "runs"
+
+    async def wwr(limit=None):
+        # no location field → hard check UNKNOWN → pending stage (queue add)
+        return [{"url": "https://wwr.example/job/2", "title": "No geo job"}]
+
+    async def remoteok(limit=None):
+        return []
+
+    monkeypatch.setattr(rb, "fetch_remoteok", remoteok)
+    monkeypatch.setattr(rb, "fetch_weworkremotely", wwr)
+    monkeypatch.setattr(run_e2e, "_browser_available", lambda: False)
+    monkeypatch.setattr(pp, "MAX_PENDING", 0)
+    monkeypatch.setattr(run_e2e, "_runs_dir", lambda: runs)
+
+    from dedup import DedupStore
+    from filtering.pending import PendingStore
+
+    monkeypatch.setattr(
+        run_e2e, "DedupStore", lambda: DedupStore(path=tmp_path / "dead.json")
+    )
+    monkeypatch.setattr(
+        run_e2e, "PendingStore", lambda: PendingStore(path=tmp_path / "pending.json")
+    )
+    import filtering.engine as fengine
+    monkeypatch.setattr(fengine, "resolve_config_dir", lambda: cfg)
+
+    sent: list[str] = []
+    import notify
+    monkeypatch.setattr(notify, "send_telegram", lambda *a, **k: sent.append(a[0] if a else ""))
+
+    args = SimpleNamespace(query="test query", limit=1)
+    rc = asyncio.run(run_e2e.cmd_fetch(args))
+    assert rc == 0
+    assert any("overflow" in m for m in sent), sent
+    pending = json.loads((tmp_path / "pending.json").read_text())
+    assert len(pending["entries"]) == 1
+
+
+# --- stage 5: variant B — hard-pass candidate mirrored into Pending ---
+
+PASS_JOB = {
+    "url": "https://wwr.example/job/pass-1",
+    "title": "Good geo job",
+    "location": "Anywhere in the World",
+    "date": "just posted",
+}
+
+
+def _make_fetch_env(monkeypatch, tmp_path, events=None, seen_save_raises=False):
+    """WWR-only fetch env with real stores on tmp paths; optional order log."""
+    import filtering.engine as fengine
+    import upwork_mcp.tools.remote_boards as rb
+    from dedup import DedupStore
+    from filtering.pending import PendingStore
+
+    cfg = tmp_path / "Config"
+    (cfg / "Filters").mkdir(parents=True)
+    (cfg / "Filters" / "WE_WORK_REMOTELY.md").write_text(WWR_MD, encoding="utf-8")
+    # hermetic match rubric so a hard-pass job reaches the "awaiting agent
+    # score" branch instead of a rules error
+    (cfg / "MATCH_FILTER.md").write_text(
+        "# Match rubric (test fixture)\n\n"
+        "| Dimension | Weight |\n|---|---|\n"
+        "| Profile fit | 40% |\n| Tech match | 30% |\n\n"
+        "Match > 69%\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(fengine, "resolve_config_dir", lambda: cfg)
+
+    async def wwr(limit=None):
+        return [dict(PASS_JOB)]
+
+    async def remoteok(limit=None):
+        return []
+
+    monkeypatch.setattr(rb, "fetch_remoteok", remoteok)
+    monkeypatch.setattr(rb, "fetch_weworkremotely", wwr)
+    monkeypatch.setattr(run_e2e, "_browser_available", lambda: False)
+    monkeypatch.setattr(run_e2e, "_runs_dir", lambda: tmp_path / "runs")
+
+    class RecDedup(DedupStore):
+        def mark_seen(self, urls):
+            if events is not None:
+                events.append(("mark_seen", tuple(urls)))
+            return super().mark_seen(urls)
+
+        def save(self):
+            if events is not None:
+                events.append(("seen_save", ()))
+            if seen_save_raises:
+                raise OSError("seen store unreadable (simulated)")
+            return super().save()
+
+    class RecPending(PendingStore):
+        def add(self, job, source, stage, reasons):
+            if events is not None:
+                events.append(("pending_add", (job.get("url"),)))
+            return super().add(job, source, stage, reasons)
+
+    monkeypatch.setattr(run_e2e, "DedupStore", lambda: RecDedup(path=tmp_path / "dead.json"))
+    monkeypatch.setattr(run_e2e, "PendingStore", lambda: RecPending(path=tmp_path / "pending.json"))
+    monkeypatch.setattr(run_e2e, "resolve_config_dir", lambda: cfg, raising=False)
+    return tmp_path
+
+
+def test_fetch_hard_pass_candidate_queued_before_seen(monkeypatch, tmp_path, no_sleep):
+    """Variant B: candidate enters Pending BEFORE mark_seen/save; queue survives
+    a fetch with no report (defect C closed)."""
+    events: list = []
+    _make_fetch_env(monkeypatch, tmp_path, events=events)
+    rc = asyncio.run(run_e2e.cmd_fetch(SimpleNamespace(query="q", limit=1)))
+    assert rc == 0
+    add_i = events.index(("pending_add", (PASS_JOB["url"],)))
+    seen_i = next(
+        i for i, e in enumerate(events)
+        if e[0] == "mark_seen" and PASS_JOB["url"] in e[1]
+    )
+    save_i = events.index(("seen_save", ()))
+    assert add_i < seen_i < save_i  # queue persisted before Seen, per URL
+    pending = json.loads((tmp_path / "pending.json").read_text())
+    assert len(pending["entries"]) == 1
+    entry = pending["entries"][0]
+    assert entry["url"] == PASS_JOB["url"]
+    assert entry["stage"] == "match"
+    assert any("awaiting agent score" in r for r in entry["reasons"])
+    # seen persisted only after the queue entry
+    dead = json.loads((tmp_path / "dead.json").read_text())
+    assert PASS_JOB["url"] in dead["urls"]
+    # candidates artifact still written for the agent
+    run_dirs = sorted((tmp_path / "runs").glob("*"))
+    cands = json.loads((run_dirs[0] / "candidates.json").read_text())
+    assert len(cands) == 1
+
+
+def test_fetch_seen_save_failure_keeps_pending(monkeypatch, tmp_path, no_sleep):
+    """Seen-store save failure must not lose the queued candidate (fails-safe)."""
+    _make_fetch_env(monkeypatch, tmp_path, seen_save_raises=True)
+    rc = asyncio.run(run_e2e.cmd_fetch(SimpleNamespace(query="q", limit=1)))
+    assert rc == 0  # fetch degrades with a warning, does not crash
+    pending = json.loads((tmp_path / "pending.json").read_text())
+    assert len(pending["entries"]) == 1  # queue survived the seen failure
+    assert not (tmp_path / "dead.json").exists() or json.loads(
+        (tmp_path / "dead.json").read_text()
+    )["urls"] == []
+
+
+def test_repeat_fetch_idempotent(monkeypatch, tmp_path, no_sleep):
+    """Second fetch of the same job: seen blocks refetch, queue stays single."""
+    _make_fetch_env(monkeypatch, tmp_path)
+    args = SimpleNamespace(query="q", limit=1)
+    assert asyncio.run(run_e2e.cmd_fetch(args)) == 0
+    first = json.loads((tmp_path / "pending.json").read_text())["entries"]
+    assert len(first) == 1 and first[0]["attempts"] == 1
+    assert asyncio.run(run_e2e.cmd_fetch(args)) == 0
+    second = json.loads((tmp_path / "pending.json").read_text())["entries"]
+    assert len(second) == 1
+    assert second[0]["attempts"] == 1  # history not reset by a repeat

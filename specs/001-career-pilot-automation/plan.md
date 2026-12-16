@@ -4,7 +4,7 @@
 
 **Input**: Feature specification from `/specs/001-career-pilot-automation/spec.md`
 
-**Note**: Brownfield-план: код уже реализован (Baseline верифицирован в spec.md); план описывает существующую архитектуру как технический контекст и целевой контракт для оставшегося scope. Открытые пункты C/E (Q1/Q2) ВНЕ текущего scope.
+**Note**: Brownfield-план: код уже реализован (Baseline верифицирован в spec.md); план описывает существующую архитектуру как технический контекст и целевой контракт для оставшегося scope. Пункт C (Q1) закрыт 2026-12-16 (этапы 2–9: Pending на fetch, Recovery-sweep, журнал разрешений); пункт E (Q2) ВНЕ текущего scope.
 
 ## Summary
 
@@ -16,9 +16,9 @@
 
 **Primary Dependencies**: patchright/playwright (CDP-клиент к Opera), fastmcp + fastapi + uvicorn (HTTP-серверы upwork-mcp/linkedin-mcp), pydantic; Hermes Agent (agent-side LLM-суждение); `hermes` CLI (управление cron).
 
-**Storage**: локальные файлы: state-JSON в vault (`Config/dead_urls.json`, `Config/pending.json`, `Config/scores.json`), MD-канон пользователя (правила/промпты/профиль/настройки — только чтение), отчёты `Jobs/<date>.md`, артефакты прогонов `Config/runs/<YYYY-MM-DD_HH-MM>/`. БД отсутствует.
+**Storage**: локальные файлы: state-JSON в vault (`Config/dead_urls.json`, `Config/pending.json`, `Config/scores.json`, `Config/resolved.json` + архивы `Config/resolved_archive_YYYY-MM.json` с 2026-12-16), MD-канон пользователя (правила/промпты/профиль/настройки — только чтение), отчёты `Jobs/<date>.md`, артефакты прогонов `Config/runs/<YYYY-MM-DD_HH-MM>/`. БД отсутствует.
 
-**Testing**: pytest (+pytest-asyncio), 136 тестов; live-тесты браузера под skipif при отсутствии CDP; suite зелёный без живой среды.
+**Testing**: pytest (+pytest-asyncio), 199 тестов (192 passed + 7 skipped: privacy-gate opt-in и browser-тесты Opera CDP); live-тесты браузера под skipif при отсутствии CDP; suite зелёный без живой среды.
 
 **Target Platform**: macOS (машина кандидата), Opera с отладочным портом :9222; cron-прогоны через Hermes gateway.
 

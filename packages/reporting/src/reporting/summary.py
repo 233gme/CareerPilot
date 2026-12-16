@@ -18,6 +18,7 @@ def build_run_summary(
     started_at: datetime,
     query: str = "",
     max_items: int = 10,
+    overflow: int = 0,
 ) -> str:
     """Plain-text run summary for Telegram (notify channel).
 
@@ -25,12 +26,18 @@ def build_run_summary(
     `report_items` are the Pass jobs (report content). Truncates long pass
     lists with a "+N more" line. `report_path` is kept for callers; the
     message itself says "report: ready" (the file lives in the vault).
+    `overflow` > 0 adds a pending-queue overflow warning line (no eviction).
     """
     stamp = f"{started_at:%Y-%m-%d %H:%M}"
     lines = ["CareerPilot - done", f"{stamp} | query: {query}" if query else stamp]
     for source, counts in summary.items():
         counts_str = " ".join(f"{k}={v}" for k, v in counts.items())
         lines.append(f"- {source}: {counts_str}")
+    if overflow:
+        lines.append(
+            f"- pending overflow: {overflow} entries above warning threshold "
+            "(nothing evicted)"
+        )
     lines.append(f"Pass: {len(report_items)} | Report: ready")
     for item in report_items[:max_items]:
         lines.append(f"  - {item.title} — {item.match_percent:.0f}% ({item.source})")

@@ -20,8 +20,11 @@ import argparse
 import json
 import sys
 
+from dedup import DedupStore
+
 from .engine import filter_job
 from .pending import PendingStore
+from .resolved import ResolvedError, ResolvedStore
 from .scores import ScoreError, ScoreStore
 
 
@@ -39,18 +42,46 @@ def cmd_score(url: str, match: float, blockers: str | None, reason: str) -> int:
 
 def cmd_retry() -> int:
     store = PendingStore()
+    resolved_store = ResolvedStore()
+    seen = DedupStore()
     scores = ScoreStore().by_url()
     entries = store.entries()
     resolved, still_pending = [], []
     for entry in entries:
+        url = entry["url"]
         decision = filter_job(entry["job"], entry["source"], scores=scores)
-        if decision.status.value in ("pass", "skip"):
-            store.remove(entry["url"])
+        status = decision.status.value
+        if status in ("pass", "skip"):
+            # Journal first: a resolution that cannot be persisted must not
+            # leave the queue, otherwise the decision is lost and the sweep
+            # would resurrect the vacancy later.
+            try:
+                resolved_store.add(
+                    url, status, run_dir="",
+                    source=entry["source"], stage=decision.stage,
+                    match_percent=decision.match.match_percent if decision.match else None,
+                    reason="; ".join(decision.reasons),
+                )
+            except (OSError, ResolvedError) as exc:
+                print(
+                    f"warning: resolved journal write failed for {url}: {exc} "
+                    "— entry kept in pending",
+                    file=sys.stderr,
+                )
+                still_pending.append({
+                    "url": url, "source": entry["source"],
+                    "reasons": [f"resolved journal write failed: {exc}"],
+                    "attempts": entry.get("attempts", 1),
+                })
+                continue
+            store.remove(url)
+            seen.mark_seen([url])
+            seen.save()
             resolved.append(decision.to_dict())
         else:
-            store.bump_attempts(entry["url"])
+            store.bump_attempts(url)
             still_pending.append(
-                {"url": entry["url"], "source": entry["source"],
+                {"url": url, "source": entry["source"],
                  "reasons": decision.reasons, "attempts": entry.get("attempts", 1) + 1}
             )
     print(json.dumps({"resolved": resolved, "still_pending": still_pending},

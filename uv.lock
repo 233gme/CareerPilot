@@ -752,6 +752,9 @@ server = [
 name = "filtering"
 version = "0.1.0"
 source = { editable = "packages/filtering" }
+dependencies = [
+    { name = "dedup" },
+]
 
 [package.dev-dependencies]
 dev = [
@@ -759,6 +762,7 @@ dev = [
 ]
 
 [package.metadata]
+requires-dist = [{ name = "dedup", editable = "packages/dedup" }]
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = ">=8.0.0" }]

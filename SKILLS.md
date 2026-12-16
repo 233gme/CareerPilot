@@ -231,8 +231,15 @@ decision.to_dict()
 2. Остался Pending из-за Match unknown → выставить скор агентом: `uv run python -m filtering.cli score --url <url> --match <N> [--reason "..."]`, затем `filtering.cli retry` или фаза `report`.
 3. Pass → дневной отчёт; Skip → отчёт/dead_urls; Pending остаётся в очереди.
 
+### Журнал разрешений и восстановление (с 2026-12-16)
+- `Config/resolved.json` — журнал завершённой обработки: `status` (pass/skip), `resolved_at`, `run_dir`, `source`, `stage`, `match_percent`, `reason`, `events[]`; последнее событие — актуальный статус; идентичное повторное разрешение нового события не создаёт.
+- Правило «журнал до удаления»: все три точки разрешения (цикл кандидатов в `report`, разрешение Pending в `report`, `filtering.cli retry`) сначала пишут журнал, потом удаляют из Pending; при ошибке записи (OSError/ResolvedError) запись остаётся в очереди, кандидат не теряется.
+- `filtering.cli retry` после успешного разрешения синхронизирует Seen (`dead_urls.json`).
+- Recovery-sweep в начале `run_e2e.py report`: скан последних 50 каталогов `runs/*/candidates.json`; записи, отсутствующие в Pending и в журнале (включая архивы), восстанавливаются с причиной `recovered: awaiting agent score`; отсутствующие/повреждённые `candidates.json` пропускаются с диагностикой; при нечитаемом `resolved.json` sweep полностью отключается.
+- Архивирование: ротация при >30 000 активных записей или `resolved_at` старше 80 дней → `Config/resolved_archive_YYYY-MM.json`; архивы участвуют в guard'ах `contains`/`get`; история не теряется; активный журнал остаётся ≤ 30 000.
+
 ### Тесты
-`uv run pytest packages/filtering/tests -q` — 68 тестов: парсинг MD (включая дефектные файлы), границ ($14.50, proposals 20/21, 3 дня, 69%/70%), Unknown-ветки, скоры и их валидация, pending-очередь.
+`uv run pytest packages/filtering/tests -q` — 104 теста: парсинг MD (включая дефектные файлы), границ ($14.50, proposals 20/21, 3 дня, 69%/70%), Unknown-ветки, скоры и их валидация, pending-очередь (merge-add, overflow), журнал разрешений (атомарность, merge-on-save, anti-resurrection), архивирование, cli retry с Seen-sync.
 
 ---
 
@@ -437,6 +444,7 @@ write-like-human, сохранить черновики в `Jobs/<YYYY-MM-DD>/dr
 
 - Hermes cronjob `90a786702564` «CareerPilot E2E run (90m)»: schedule `every 90m` (решение пользователя 2026-12-13: не 30 мин, а 1 ч 30 мин — согласуется с правилом свежести Upwork <2ч), workdir — репо, deliver local, catch_up true.
 - Порядок внутри прогона: `scripts/ensure_opera.py` (автоперезапуск Opera с CDP, если :9222 мёртв; rc 1 → degraded-режим fetch: remoteok + weworkremotely + notify, прогон не прерывается) → запрос из `Config/settings.md` «Query-паттерны» (индекс = час суток mod длина списка) → `uv run python scripts/run_e2e.py fetch --limit 10 --query ...` → агент скорит кандидатов И записи очереди со «awaiting agent score» (`filtering.cli score`) → `uv run python scripts/run_e2e.py report --notify` (фаза сама разрешает pending-очередь по скорам: Pass попадают в отчёт, Skip — в dead_urls) → cover letter-черновики для Pass-вакансий (`Jobs/<date>/drafts/<HH-MM>/`, скилл write-like-human прикреплён к задаче).
+- Фаза `report` перед разрешением выполняет Recovery-sweep (последние 50 прогонов `runs/*/candidates.json`) и пишет все разрешения в `Config/resolved.json` (журнал до удаления); после первого live-прогона с разрешениями в `Config/` появляются журнал и, при ротации, архивы `Config/resolved_archive_YYYY-MM.json`.
 - Локальный сервер моделей не используется: скоринг выполняет сам агент (Qwen) в контексте прогона; прогревы/загрузки моделей не нужны.
 - Фаза `report` сама пишет/дополняет файл дня `Jobs/YYYY-MM-DD.md` и сама отправляет сводку в Telegram (`--notify`; `reporting.build_run_summary`).
 - При сбое любого шага агент отправляет `CareerPilot cron error: <причина>` через `notify`.

@@ -57,3 +57,13 @@ def test_summary_truncates_long_pass_list():
 def test_summary_without_query_has_no_query_suffix():
     text = build_run_summary({}, [], "p.md", STARTED)
     assert text.splitlines()[1] == "2026-12-13 18:30"
+
+
+def test_summary_overflow_line_optional():
+    text = build_run_summary(
+        {"upwork": {"fetched": 1, "pass": 1}}, _items(1), "p.md", STARTED,
+        query="q", overflow=3,
+    )
+    assert any("pending overflow: 3" in l for l in text.splitlines())
+    quiet = build_run_summary({}, [], "p.md", STARTED)
+    assert "overflow" not in quiet

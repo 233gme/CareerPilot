@@ -21,9 +21,16 @@
 
 ## Pending entry (`Config/pending.json`)
 
-- **Fields**: `url`, `source`, `stage`, `reasons`, `job` (исходная находка), `attempts`, `added_at`.
-- **Validation**: дедуп по url (add заменяет запись); разрешение на фазе report: скор есть → pass/skip (skip → seen ledger), скора нет → остаётся; hard-pending без деталей остаётся до загрузки деталей.
-- **State transitions**: pending → resolved (removed) | pending → retry (+attempts).
+- **Fields**: `url`, `source`, `stage`, `reasons`, `job` (исходная находка), `attempts`, `added_at`, `last_retry_at`, `updated_at`.
+- **Validation**: merge-add по нормализованному URL (этап 2, 2026-12-16): повторный add сохраняет `attempts`/`added_at`/`last_retry_at`, обновляет `job`/`stage`/`reasons`/`updated_at`; дубликатов нет; старые файлы без `updated_at` читаются. Eviction отсутствует: `MAX_PENDING=1000` — порог предупреждения (overflow-уведомление в stdout/сводку, записи не удаляются). Разрешение на фазе report: скор есть → pass/skip (skip → seen ledger), скора нет → остаётся; hard-pending без деталей остаётся до загрузки деталей.
+- **State transitions**: pending → resolved (removed, после записи в журнал разрешений) | pending → retry (+attempts) | pending → recovered (Recovery-sweep, причина `recovered: awaiting agent score`).
+
+## Resolved journal (`Config/resolved.json`, с 2026-12-16)
+
+- **Fields**: корень `updated_at` + `resolved`; ключ — нормализованный URL; запись: `status` ∈ {pass, skip}, `resolved_at`, `run_dir`, `source`, `stage`, `match_percent`, `reason`, `events[]` (история повторных разрешений; последнее событие — актуальный статус).
+- **Validation**: идентичное повторное разрешение (para `status`+`match_percent`) нового события не создаёт; атомарная запись (tmp + `os.replace`); merge-on-save с диском с anti-resurrection guard (архивная запись не возвращается устаревшим инстансом); JSONDecodeError → `.bak`; нечитаемый файл (OSError) → запись отклоняется и Recovery-sweep отключается.
+- **Bounds/archive**: ротация при >30 000 активных записей или `resolved_at` старше 80 дней → `Config/resolved_archive_YYYY-MM.json` (по месяцу `resolved_at`); архивы участвуют в `contains`/`get` guard'ах; история не теряется; активный журнал ≤ 30 000.
+- **Relationships**: единый источник истины о завершённой обработке; guard Recovery-sweep и цикла кандидатов report (resolved-вакансия не ре-queue'ится); пишется до удаления из Pending во всех трёх точках разрешения.
 
 ## Seen URLs ledger (`Config/dead_urls.json`)
 

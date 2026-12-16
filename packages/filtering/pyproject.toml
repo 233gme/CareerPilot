@@ -3,7 +3,10 @@ name = "filtering"
 version = "0.1.0"
 description = "Multi-level job filtering for CareerPilot: runtime MD hard filters + agent-scored Match"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = ["dedup"]
+
+[tool.uv.sources]
+dedup = { workspace = true }
 
 [dependency-groups]
 dev = [

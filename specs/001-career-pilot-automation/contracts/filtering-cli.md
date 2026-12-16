@@ -14,6 +14,7 @@ uv run python -m filtering.cli score --url URL --match N [--reason TEXT] [--bloc
 ## `retry`
 
 - Re-evaluates pending queue entries against recorded scores; resolved entries leave the queue; skip → seen ledger.
+- Журнал разрешений (этап 7): разрешение (pass/skip) пишется в `Config/resolved.json` ДО удаления из очереди; после успешного разрешения Seen синхронизируется (`dead_urls.json`); при ошибке записи журнала запись остаётся в Pending (выводит warning в stderr и попадает в `still_pending` с причиной отказа).
 
 ## `list`
 
