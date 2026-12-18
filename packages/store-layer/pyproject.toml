@@ -1,0 +1,26 @@
+[project]
+name = "store-layer"
+version = "0.1.0"
+description = "Shared Store Layer: single read/write point for shared JSON stores with locking and atomicity"
+requires-python = ">=3.12"
+dependencies = ["filtering",
+    "dedup"]
+
+[tool.uv.sources]
+filtering = { workspace = true }
+dedup = { workspace = true }
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/store_layer"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

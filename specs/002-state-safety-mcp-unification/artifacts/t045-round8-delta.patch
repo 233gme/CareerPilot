@@ -1,0 +1,214 @@
+--- a/scripts/proc_check.py
++++ b/scripts/proc_check.py
+@@ -14,7 +14,6 @@
+ 
+ import ctypes
+ import json
+-import os
+ import subprocess
+ import sys
+ 
+@@ -61,18 +60,7 @@
+     return parse_procargs2(sysctl_procargs2(pid))[1]
+ 
+ 
+-# Изолированный тестовый backend exe-проверки: если переменная задана, exe_of
+-# возвращает содержимое state-файла (контролируемый kernel-exe результат для
+-# моделирования смены executable после создания record). В production переменная
+-# НЕ задана → путь sysctl KERN_PROCARGS2 не изменяется.
+-EXE_STATE_ENV = "CAREERPILOT_PROC_CHECK_EXE_STATE"
+-
+-
+ def exe_of(pid: int) -> str:
+-    state = os.environ.get(EXE_STATE_ENV)
+-    if state:
+-        with open(state, encoding="utf-8") as fh:
+-            return fh.read().strip()
+     return parse_procargs2(sysctl_procargs2(pid))[0]
+ 
+ 
+--- a/scripts/test_careerpilot_sh.py
++++ b/scripts/test_careerpilot_sh.py
+@@ -8,6 +8,8 @@
+ 
+ import json
+ import os
++import shlex
++import shutil
+ import socket
+ import subprocess
+ import sys
+@@ -605,34 +607,76 @@
+         foreign.wait(timeout=10)
+ 
+ 
+-def test_down_refuses_when_executable_changed_after_record(tmp_path, monkeypatch):
+-    """Временный сценарий A → B → C (round 7): record создаётся ШТАТНЫМ
+-    _record_instance() при подтверждённом executable; затем контролируемый
+-    backend exe-проверки для ТОГО ЖЕ PID переключается на другой путь
+-    (PID, lstart, LISTEN, CDP-аргумент и OPERA_BIN/record не меняются);
+-    настоящий opera.sh down обязан отказать именно на exe-проверке с ненулевым
+-    rc, процесс и record остаются.
++def _fake_uv_wrapper(tmp_path: Path, state_file: Path) -> Path:
++    """Контролируемый executable-wrapper `uv` в изолированном тестовом bin-каталоге.
+ 
+-    Реальная смена kernel executable живого процесса изолированно недостижима,
+-    поэтому подменяется ИСТОЧНИК exe-результата (state-файл proc_check
+-    `exe`), а не решение down: opera.sh и ensure_opera вызывают proc_check.py
+-    как subprocess и наследуют env, поэтому controlled-значение доходит до
+-    реальной проверки внутри реального down."""
++    Перехватывает ТОЛЬКО вызов `uv run python scripts/proc_check.py exe PID` и
++    отдаёт содержимое state-файла; fail-closed: файл отсутствует/нечитаем → rc 1
++    (опустой exe-результат → отказ down). Остальные вызовы делегируются реальному
++    uv. Механизм неактивируем обычным production-запуском: production вызывает
++    реальный uv/интерпретатор, а wrapper существует лишь во временном каталоге
++    теста и подключается только через PATH этого теста."""
++    bindir = tmp_path / "bin"
++    bindir.mkdir(exist_ok=True)
++    real_uv = shutil.which("uv")
++    assert real_uv, "uv должен быть на PATH для wrapper"
++    script = bindir / "uv"
++    script.write_text(
++        "#!/usr/bin/env bash\n"
++        "if [ \"$1\" = run ] && [ \"$2\" = python ] && [ \"$3\" = scripts/proc_check.py ] "
++        "&& [ \"$4\" = exe ]; then\n"
++        "    cat \"$FAKE_UV_STATE\" || exit 1\n"
++        "    exit 0\n"
++        "fi\n"
++        f"exec {shlex.quote(real_uv)} \"$@\"\n",
++        encoding="utf-8")
++    script.chmod(0o755)
++    return bindir
++
++
++def _wrap_exe_lookup(monkeypatch, cell: dict):
++    """Controlled-подмена результата proc_check `exe` на границе subprocess
++    внутри pytest-процесса (фаза создания record). Прочие команды делегируются
++    реальному subprocess.run; cell["exe"] = None → rc 1 (fail-closed)."""
++    real_run = subprocess.run
++
++    def wrapped(cmd, *a, **k):
++        if (isinstance(cmd, (list, tuple)) and len(cmd) >= 3
++                and str(cmd[1]).endswith("proc_check.py") and cmd[2] == "exe"):
++            if cell["exe"] is None:
++                return subprocess.CompletedProcess(list(cmd), 1, "", "")
++            return subprocess.CompletedProcess(list(cmd), 0,
++                                               json.dumps(cell["exe"]) + "\n", "")
++        return real_run(cmd, *a, **k)
++
++    monkeypatch.setattr(subprocess, "run", wrapped)
++
++
++def test_down_refuses_when_executable_changed_after_record(tmp_path, monkeypatch):
++    """Round 8: сценарий A → B → C с двумя изолированными controlled-источниками
++    exe-результата, ни один из которых неактивируем production-запуском:
++    A: record создан штатным _record_instance() при подтверждённом ожидаемом
++       executable (подмена на границе subprocess внутри pytest-процесса);
++    B: controlled-источник для ТОГО ЖЕ PID переключён на другой путь
++       (PID/lstart/LISTEN/CDP argv/OPERA_BIN/record не меняются);
++    C: настоящий opera.sh down через controlled wrapper `uv` (fake uv в bin-
++       каталоге теста) → отказ именно на executable check, rc != 0, процесс и
++       record остаются."""
+     opera_bin = "/Applications/Opera.app/Contents/MacOS/Opera"  # default opera.sh
+     # OPERA_BIN не переопределяется ни в состоянии A, ни в состоянии B
+     assert "CAREERPILOT_OPERA_BIN" not in os.environ
+-    state = tmp_path / "exe_state"
+-    monkeypatch.setenv("CAREERPILOT_PROC_CHECK_EXE_STATE", str(state))
+     rec = tmp_path / "record"
+     monkeypatch.setenv("CAREERPILOT_OPERA_RECORD", str(rec))
++    state_file = tmp_path / "exe_state"
+ 
+-    # --- Состояние A: controlled exe-backend отдаёт ожидаемый Opera executable
+-    state.write_text(opera_bin, encoding="utf-8")
++    # --- Состояние A: record штатным механизмом при ожидаемом executable
++    cell = {"exe": opera_bin}
++    _wrap_exe_lookup(monkeypatch, cell)
+     listener = _spawn_listener(tmp_path, 8953, ["--remote-debugging-port=8953"])
+     try:
+         time.sleep(0.7)
+         lstart_a = _lstart(listener.pid)
+-        ensure = _load_module("ensure_opera_mod_r7", REPO / "scripts" / "ensure_opera.py")
++        ensure = _load_module("ensure_opera_mod_r8", REPO / "scripts" / "ensure_opera.py")
+         monkeypatch.setattr(ensure, "RECORD_PATH", str(rec))
+         # предусловия ownership при ожидаемом executable
+         assert ensure._cdp_listener_pids(8953) == [listener.pid]
+@@ -643,15 +687,19 @@
+         content_a = rec.read_text(encoding="utf-8")
+         assert f"pid={listener.pid}\n" in content_a
+         assert "port=8953\n" in content_a
+-        assert f"lstart={_lstart(listener.pid)}\n" in content_a
++        assert f"lstart={lstart_a}\n" in content_a
+ 
+-        # --- Состояние B: exe-результат для того же PID меняется на другой
+-        state.write_text(sys.executable, encoding="utf-8")
++        # --- Состояние B: controlled exe-источник для того же PID меняется
++        cell["exe"] = sys.executable
++        bindir = _fake_uv_wrapper(tmp_path, state_file)
++        state_file.write_text(sys.executable, encoding="utf-8")
+         assert _lstart(listener.pid) == lstart_a, "pid+lstart прежние"
+         exe_now = subprocess.run(
+-            [sys.executable, str(REPO / "scripts" / "proc_check.py"), "exe", str(listener.pid)],
+-            capture_output=True, text=True, timeout=30).stdout.strip()
+-        assert json.loads(exe_now) == sys.executable != opera_bin
++            [str(bindir / "uv"), "run", "python", "scripts/proc_check.py", "exe",
++             str(listener.pid)],
++            capture_output=True, text=True, timeout=30, cwd=REPO,
++            env=dict(os.environ, FAKE_UV_STATE=str(state_file))).stdout
++        assert exe_now.strip() == sys.executable != opera_bin
+         assert PROC_CHECK.listens(listener.pid, 8953) is True  # LISTEN прежний
+         assert subprocess.run(
+             [sys.executable, str(REPO / "scripts" / "proc_check.py"), "opera-arg",
+@@ -660,8 +708,9 @@
+         assert rec.read_text(encoding="utf-8") == content_a  # record не менялся
+         assert "CAREERPILOT_OPERA_BIN" not in os.environ  # OPERA_BIN не менялся
+ 
+-        # --- Состояние C: настоящий opera.sh down отказывает на exe-проверке
+-        r = _opera_down(8953, rec)
++        # --- Состояние C: настоящий opera.sh down через controlled uv wrapper
++        r = _opera_down(8953, rec, {"PATH": f"{bindir}:{os.environ['PATH']}",
++                                    "FAKE_UV_STATE": str(state_file)})
+         assert r.returncode != 0, f"отказ должен быть ненулевым rc: {r.stdout}"
+         assert "executable" in r.stdout and "refusing to stop" in r.stdout, r.stdout
+         # отказ именно на exe-шаге: более ранние проверки пройдены, kill не вызван
+@@ -673,8 +722,41 @@
+     finally:
+         listener.terminate()
+         listener.wait(timeout=10)
++
++
++def test_exe_of_unset_env_uses_kernel_backend():
++    """Обычный вызов exe_of() при unset test env читает kernel executable."""
++    assert "CAREERPILOT_PROC_CHECK_EXE_STATE" not in os.environ
++    assert PROC_CHECK.exe_of(os.getpid()) == sys.executable
+ 
+ 
++def test_exe_of_ignores_stray_state_env(tmp_path, monkeypatch):
++    """Случайно заданная тестовая переменная НЕ подменяет production identity."""
++    bogus = tmp_path / "bogus_state"
++    bogus.write_text("/nonexistent/spoofed", encoding="utf-8")
++    monkeypatch.setenv("CAREERPILOT_PROC_CHECK_EXE_STATE", str(bogus))
++    assert PROC_CHECK.exe_of(os.getpid()) == sys.executable, \
++        "stray env не должен заменять kernel executable"
++
++
++def test_fake_uv_wrapper_delegates_other_calls(tmp_path):
++    """Controlled uv wrapper делегирует все не-exe вызовы реальному uv."""
++    bindir = _fake_uv_wrapper(tmp_path, tmp_path / "state")
++    r = subprocess.run([str(bindir / "uv"), "--version"],
++                       capture_output=True, text=True, timeout=30)
++    assert r.returncode == 0 and "uv" in r.stdout, r.stdout
++
++
++def test_fake_uv_wrapper_fail_closed_without_state(tmp_path):
++    """Отсутствие/нечитаемость state-файла → fail-closed (rc != 0)."""
++    bindir = _fake_uv_wrapper(tmp_path, tmp_path / "missing_state")
++    r = subprocess.run(
++        [str(bindir / "uv"), "run", "python", "scripts/proc_check.py", "exe", "1"],
++        capture_output=True, text=True, timeout=30, cwd=REPO,
++        env=dict(os.environ, FAKE_UV_STATE=str(tmp_path / "missing_state")))
++    assert r.returncode != 0
++
++
+ def test_stop_rechecks_identity_before_kill():
+     sh = SCRIPT.read_text(encoding="utf-8")
+     i_check = sh.index("proc_check.py mcp")

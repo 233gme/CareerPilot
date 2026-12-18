@@ -1,6 +1,7 @@
-"""cmd_report recovery-sweep tests (variant D): restore, guards, corruption, idempotency."""
+"""cmd_report recovery-sweep + resolve tests (T020/T026/T030): restore, guards,
+corruption, idempotency. Архитектура: оркестрация в core.report, store-операции
+через store-layer, вход — shim run_e2e.cmd_report (вход cron сохранён)."""
 
-import asyncio
 import json
 import sys
 from datetime import datetime
@@ -14,8 +15,8 @@ sys.path.insert(0, str(_REPO / "scripts"))
 sys.path.insert(0, str(_REPO / "packages" / "filtering" / "tests"))
 
 import run_e2e  # noqa: E402
-from filtering.resolved import ResolvedStore  # noqa: E402
 from fixtures import WWR_MD  # noqa: E402
+from store_layer import api as layer  # noqa: E402
 
 MATCH_MD = (
     "# Match rubric (test fixture)\n\n"
@@ -33,24 +34,13 @@ STARTED = datetime(2026, 12, 16, 10, 0)
 
 
 def _report_env(monkeypatch, tmp_path):
-    """cmd_report env: hermetic config + tmp stores + fake report writer."""
-    import filtering.engine as fengine
-    from dedup import DedupStore
-    from filtering.pending import PendingStore
-    from filtering.resolved import ResolvedStore
-    from filtering.scores import ScoreStore
-
+    """Изолированный конфиг (CAREERPILOT_CONFIG_DIR) + fake report writer."""
     cfg = tmp_path / "Config"
     (cfg / "Filters").mkdir(parents=True)
     (cfg / "Filters" / "WE_WORK_REMOTELY.md").write_text(WWR_MD, encoding="utf-8")
     (cfg / "MATCH_FILTER.md").write_text(MATCH_MD, encoding="utf-8")
-    monkeypatch.setattr(fengine, "resolve_config_dir", lambda: cfg)
-
-    monkeypatch.setattr(run_e2e, "DedupStore", lambda: DedupStore(path=tmp_path / "dead.json"))
-    monkeypatch.setattr(run_e2e, "PendingStore", lambda: PendingStore(path=tmp_path / "pending.json"))
-    monkeypatch.setattr(run_e2e, "ResolvedStore", lambda: ResolvedStore(path=tmp_path / "resolved.json"))
-    monkeypatch.setattr(run_e2e, "ScoreStore", lambda: ScoreStore(path=tmp_path / "scores.json"))
-    monkeypatch.setattr(run_e2e, "_runs_dir", lambda: tmp_path / "runs")
+    monkeypatch.setenv("CAREERPILOT_CONFIG_DIR", str(cfg))
+    (cfg / "runs").mkdir(parents=True, exist_ok=True)
 
     written: list = []
 
@@ -59,21 +49,23 @@ def _report_env(monkeypatch, tmp_path):
         return tmp_path / "Jobs" / "2026-12-16.md"
 
     monkeypatch.setattr(run_e2e, "write_run_report", fake_write)
-    return SimpleNamespace(
-        cfg=cfg, tmp=tmp_path, written=written,
-        pending_path=tmp_path / "pending.json",
-        resolved_path=tmp_path / "resolved.json",
-        scores_path=tmp_path / "scores.json",
-        dead_path=tmp_path / "dead.json",
-    )
+    return SimpleNamespace(cfg=cfg, tmp=tmp_path, written=written)
 
 
-def _pending_entries(path):
-    """Pending entries; empty list when the store never saved a file."""
-    return json.loads(path.read_text(encoding="utf-8"))["entries"] if path.exists() else []
+def _pending_entries():
+    return layer.read_pending().entries()
 
-def _make_run(tmp_path: Path, name: str, candidates=None, broken=False, missing=False):
-    run_dir = tmp_path / "runs" / name
+
+def _resolved_entries():
+    return layer.read_resolved().entries()
+
+
+def _score(url: str, match: float):
+    layer.write_scores_add(url, match, [], "agent score")
+
+
+def _make_run(env, name: str, candidates=None, broken=False, missing=False):
+    run_dir = env.cfg / "runs" / name
     run_dir.mkdir(parents=True, exist_ok=True)
     if not missing:
         if broken:
@@ -93,16 +85,16 @@ def _make_run(tmp_path: Path, name: str, candidates=None, broken=False, missing=
     return run_dir
 
 
-def _run_report(tmp_path, run_dir):
+def _run_report(env, run_dir):
     args = SimpleNamespace(run_dir=str(run_dir), notify=False)
     return run_e2e.cmd_report(args)
 
 
 def test_sweep_recovers_unscored_candidate(monkeypatch, tmp_path, capsys):
     env = _report_env(monkeypatch, tmp_path)
-    run_dir = _make_run(tmp_path, "2026-12-01_10-00")
-    assert _run_report(tmp_path, run_dir) == 0
-    entries = _pending_entries(env.pending_path)
+    run_dir = _make_run(env, "2026-12-01_10-00")
+    assert _run_report(env, run_dir) == 0
+    entries = _pending_entries()
     assert len(entries) == 1
     assert entries[0]["url"] == JOB["url"]
     assert entries[0]["reasons"] == ["recovered: awaiting agent score"]
@@ -111,16 +103,15 @@ def test_sweep_recovers_unscored_candidate(monkeypatch, tmp_path, capsys):
 
 def test_sweep_skips_active_resolved(monkeypatch, tmp_path):
     env = _report_env(monkeypatch, tmp_path)
-    from filtering.resolved import ResolvedStore
-    ResolvedStore(path=env.resolved_path).add(JOB["url"], "pass", run_dir="r", match_percent=80.0)
-    run_dir = _make_run(tmp_path, "2026-12-01_10-00")
-    assert _run_report(tmp_path, run_dir) == 0
-    assert _pending_entries(env.pending_path) == []
+    layer.write_resolved_add(JOB["url"], "pass", "r", match_percent=80.0)
+    run_dir = _make_run(env, "2026-12-01_10-00")
+    assert _run_report(env, run_dir) == 0
+    assert _pending_entries() == []
 
 
 def test_sweep_skips_archived_resolved(monkeypatch, tmp_path):
     env = _report_env(monkeypatch, tmp_path)
-    archive = tmp_path / "resolved_archive_2026-11.json"
+    archive = env.cfg / "resolved_archive_2026-11.json"
     entry = {
         "status": "pass", "resolved_at": "2026-11-01T00:00:00+00:00",
         "run_dir": "r", "source": "weworkremotely", "stage": "match",
@@ -132,42 +123,41 @@ def test_sweep_skips_archived_resolved(monkeypatch, tmp_path):
         "updated_at": "2026-11-30T00:00:00+00:00",
         "resolved": {JOB["url"]: entry},
     }), encoding="utf-8")
-    run_dir = _make_run(tmp_path, "2026-12-01_10-00")
-    assert _run_report(tmp_path, run_dir) == 0
-    assert _pending_entries(env.pending_path) == []
+    run_dir = _make_run(env, "2026-12-01_10-00")
+    assert _run_report(env, run_dir) == 0
+    assert _pending_entries() == []
 
 
 def test_sweep_disabled_when_resolved_unreadable(monkeypatch, tmp_path, capsys):
     env = _report_env(monkeypatch, tmp_path)
-    env.resolved_path.mkdir()  # unreadable → sweep must stay off
-    old = _make_run(tmp_path, "2026-12-01_10-00")
-    current = _make_run(tmp_path, "2026-12-16_10-00", candidates=[])
-    assert _run_report(tmp_path, current) == 0
+    (env.cfg / "resolved.json").mkdir()  # unreadable → sweep must stay off
+    old = _make_run(env, "2026-12-01_10-00")
+    current = _make_run(env, "2026-12-16_10-00", candidates=[])
+    assert _run_report(env, current) == 0
     out = capsys.readouterr().out
     assert "sweep disabled" in out
-    # old candidate NOT recovered (sweep off); current run has no candidates
-    assert _pending_entries(env.pending_path) == []
+    assert _pending_entries() == []
     assert old.is_dir()
 
 
 def test_sweep_skips_broken_and_missing_artifacts(monkeypatch, tmp_path, capsys):
     env = _report_env(monkeypatch, tmp_path)
-    _make_run(tmp_path, "2026-11-01_10-00", broken=True)
-    _make_run(tmp_path, "2026-11-02_10-00", missing=True)
-    good = _make_run(tmp_path, "2026-12-01_10-00")
-    assert _run_report(tmp_path, good) == 0
+    _make_run(env, "2026-11-01_10-00", broken=True)
+    _make_run(env, "2026-11-02_10-00", missing=True)
+    good = _make_run(env, "2026-12-01_10-00")
+    assert _run_report(env, good) == 0
     out = capsys.readouterr().out
-    assert "candidates.json" in out  # diagnostics for skipped artifacts
-    entries = _pending_entries(env.pending_path)
+    assert "candidates.json" in out  # диагностика пропущенного битого артефакта
+    entries = _pending_entries()
     assert len(entries) == 1 and entries[0]["url"] == JOB["url"]
 
 
 def test_sweep_idempotent_on_repeat(monkeypatch, tmp_path):
     env = _report_env(monkeypatch, tmp_path)
-    run_dir = _make_run(tmp_path, "2026-12-01_10-00")
-    assert _run_report(tmp_path, run_dir) == 0
-    assert _run_report(tmp_path, run_dir) == 0
-    entries = _pending_entries(env.pending_path)
+    run_dir = _make_run(env, "2026-12-01_10-00")
+    assert _run_report(env, run_dir) == 0
+    assert _run_report(env, run_dir) == 0
+    entries = _pending_entries()
     assert len(entries) == 1
     assert entries[0]["attempts"] == 1
 
@@ -175,114 +165,141 @@ def test_sweep_idempotent_on_repeat(monkeypatch, tmp_path):
 def test_sweep_recovers_scored_orphan_and_resolves(monkeypatch, tmp_path):
     """Scored-but-unqueued candidate is re-queued and resolved in the same report."""
     env = _report_env(monkeypatch, tmp_path)
-    from filtering.scores import ScoreStore
-    ScoreStore(path=env.scores_path).add(JOB["url"], 80.0, [], "ok")
-    run_dir = _make_run(tmp_path, "2026-12-01_10-00")
-    assert _run_report(tmp_path, run_dir) == 0
-    assert _pending_entries(env.pending_path) == []
-    dead = json.loads(env.dead_path.read_text())
+    _score(JOB["url"], 80.0)
+    run_dir = _make_run(env, "2026-12-01_10-00")
+    assert _run_report(env, run_dir) == 0
+    assert _pending_entries() == []
+    dead = json.loads((env.cfg / "dead_urls.json").read_text(encoding="utf-8"))
     assert JOB["url"] in dead["urls"]
-
-
-class BrokenResolved(ResolvedStore):
-    """Journal whose writes always fail (storage error scenario)."""
-
-    def add(self, *args, **kwargs):
-        raise OSError("journal write failed")
-
-
-def _score(env, url: str, match: float):
-    from filtering.scores import ScoreStore
-    ScoreStore(path=env.scores_path).add(url, match, [], "agent score")
-
-
-def _resolved_entries(env):
-    return json.loads(env.resolved_path.read_text(encoding="utf-8"))["resolved"]
 
 
 def test_report_candidate_pass_writes_resolved_and_seen(monkeypatch, tmp_path):
     env = _report_env(monkeypatch, tmp_path)
-    _score(env, JOB["url"], 80.0)
-    run_dir = _make_run(tmp_path, "2026-12-01_10-00")
-    assert _run_report(tmp_path, run_dir) == 0
-    entries = _resolved_entries(env)
+    _score(JOB["url"], 80.0)
+    run_dir = _make_run(env, "2026-12-01_10-00")
+    assert _run_report(env, run_dir) == 0
     from dedup.store import normalize_url
-    entry = entries[normalize_url(JOB["url"])]
+
+    entry = _resolved_entries()[normalize_url(JOB["url"])]
     assert entry["status"] == "pass"
     assert entry["match_percent"] == 80.0
     assert entry["run_dir"] == run_dir.name
     assert len(entry["events"]) == 1
-    assert _pending_entries(env.pending_path) == []
-    assert JOB["url"] in json.loads(env.dead_path.read_text())["urls"]
+    assert _pending_entries() == []
+    dead = json.loads((env.cfg / "dead_urls.json").read_text(encoding="utf-8"))
+    assert JOB["url"] in dead["urls"]
 
 
 def test_report_candidate_skip_writes_resolved(monkeypatch, tmp_path):
     env = _report_env(monkeypatch, tmp_path)
-    _score(env, JOB["url"], 10.0)
-    run_dir = _make_run(tmp_path, "2026-12-01_10-00")
-    assert _run_report(tmp_path, run_dir) == 0
+    _score(JOB["url"], 10.0)
+    run_dir = _make_run(env, "2026-12-01_10-00")
+    assert _run_report(env, run_dir) == 0
     from dedup.store import normalize_url
-    entry = _resolved_entries(env)[normalize_url(JOB["url"])]
+
+    entry = _resolved_entries()[normalize_url(JOB["url"])]
     assert entry["status"] == "skip"
-    assert _pending_entries(env.pending_path) == []
+    assert _pending_entries() == []
 
 
 def test_report_candidate_journal_failure_keeps_candidate_safe(monkeypatch, tmp_path, capsys):
     env = _report_env(monkeypatch, tmp_path)
-    monkeypatch.setattr(run_e2e, "ResolvedStore", lambda: BrokenResolved(path=env.resolved_path))
-    _score(env, JOB["url"], 80.0)
-    run_dir = _make_run(tmp_path, "2026-12-01_10-00")
-    assert _run_report(tmp_path, run_dir) == 0
+
+    def boom(*a, **k):
+        raise OSError("journal write failed")
+
+    monkeypatch.setattr(layer, "write_resolved_add", boom)
+    _score(JOB["url"], 80.0)
+    run_dir = _make_run(env, "2026-12-01_10-00")
+    assert _run_report(env, run_dir) == 0
     out = capsys.readouterr().out
     assert "resolved journal write failed" in out
-    assert not env.resolved_path.exists()
-    # candidate must not be lost: it stays queued (sweep or failure re-queue),
-    # no report item, no journal write
-    entries = _pending_entries(env.pending_path)
+    assert not (env.cfg / "resolved.json").exists()
+    entries = _pending_entries()
     assert len(entries) == 1 and entries[0]["url"] == JOB["url"]
     assert env.written == []
 
 
 def test_report_pending_resolution_writes_resolved_before_remove(monkeypatch, tmp_path):
     env = _report_env(monkeypatch, tmp_path)
-    from filtering.pending import PendingStore
-    from filtering.scores import ScoreStore
-    PendingStore(path=env.pending_path).add(
-        dict(JOB), "weworkremotely", "match", ["awaiting agent score"]
-    )
-    _score(env, JOB["url"], 80.0)
-    current = _make_run(tmp_path, "2026-12-16_10-00", candidates=[])
-    assert _run_report(tmp_path, current) == 0
+    layer.write_pending_add(dict(JOB), "weworkremotely", "match",
+                            ["awaiting agent score"])
+    _score(JOB["url"], 80.0)
+    current = _make_run(env, "2026-12-16_10-00", candidates=[])
+    assert _run_report(env, current) == 0
     from dedup.store import normalize_url
-    entry = _resolved_entries(env)[normalize_url(JOB["url"])]
+
+    entry = _resolved_entries()[normalize_url(JOB["url"])]
     assert entry["status"] == "pass"
-    assert _pending_entries(env.pending_path) == []
-    assert JOB["url"] in json.loads(env.dead_path.read_text())["urls"]
+    assert _pending_entries() == []
+    dead = json.loads((env.cfg / "dead_urls.json").read_text(encoding="utf-8"))
+    assert JOB["url"] in dead["urls"]
 
 
 def test_report_pending_resolution_journal_failure_keeps_entry(monkeypatch, tmp_path, capsys):
     env = _report_env(monkeypatch, tmp_path)
-    monkeypatch.setattr(run_e2e, "ResolvedStore", lambda: BrokenResolved(path=env.resolved_path))
-    from filtering.pending import PendingStore
-    from filtering.scores import ScoreStore
-    PendingStore(path=env.pending_path).add(
-        dict(JOB), "weworkremotely", "match", ["awaiting agent score"]
-    )
-    _score(env, JOB["url"], 80.0)
-    current = _make_run(tmp_path, "2026-12-16_10-00", candidates=[])
-    assert _run_report(tmp_path, current) == 0
+
+    def boom(*a, **k):
+        raise OSError("journal write failed")
+
+    monkeypatch.setattr(layer, "write_resolved_add", boom)
+    layer.write_pending_add(dict(JOB), "weworkremotely", "match",
+                            ["awaiting agent score"])
+    _score(JOB["url"], 80.0)
+    current = _make_run(env, "2026-12-16_10-00", candidates=[])
+    assert _run_report(env, current) == 0
     assert "resolved journal write failed" in capsys.readouterr().out
-    assert not env.resolved_path.exists()
-    assert len(_pending_entries(env.pending_path)) == 1
+    assert not (env.cfg / "resolved.json").exists()
+    assert len(_pending_entries()) == 1
 
 
 def test_report_repeat_pass_writes_single_event(monkeypatch, tmp_path):
     env = _report_env(monkeypatch, tmp_path)
-    _score(env, JOB["url"], 80.0)
-    run_dir = _make_run(tmp_path, "2026-12-01_10-00")
-    assert _run_report(tmp_path, run_dir) == 0
-    assert _run_report(tmp_path, run_dir) == 0
+    _score(JOB["url"], 80.0)
+    run_dir = _make_run(env, "2026-12-01_10-00")
+    assert _run_report(env, run_dir) == 0
+    assert _run_report(env, run_dir) == 0
     from dedup.store import normalize_url
-    entry = _resolved_entries(env)[normalize_url(JOB["url"])]
+
+    entry = _resolved_entries()[normalize_url(JOB["url"])]
     assert len(entry["events"]) == 1
-    assert _pending_entries(env.pending_path) == []
+    assert _pending_entries() == []
+
+
+# --- T020: recovery sweep вне окна KEEP/сканирования; идемпотентность; guard'ы ---
+
+def test_recovery_sweep_outside_window_idempotent_and_guarded(tmp_path, monkeypatch):
+    from datetime import timedelta, timezone
+
+    from careerpilot_core import artifacts as art
+    from careerpilot_core import sweep
+
+    cfg = tmp_path / "cfg"
+    monkeypatch.setenv("CAREERPILOT_CONFIG_DIR", str(cfg))
+    runs = cfg / "runs"
+    runs.mkdir(parents=True)
+    now = datetime.now(timezone.utc)
+    # 55 свежих каталогов вытесняют целевой прогон за окно newest-50
+    for i in range(55):
+        (runs / (now - timedelta(minutes=i)).strftime("%Y-%m-%d_%H-%M")).mkdir()
+    target = (now - timedelta(days=8)).strftime("%Y-%m-%d_%H-%M")
+    rd = runs / target
+    jobs = [
+        {"url": "https://x/in-pending", "title": "t", "source": "upwork", "stage": "pass", "reasons": []},
+        {"url": "https://x/in-journal", "title": "t", "source": "upwork", "stage": "pass", "reasons": []},
+        {"url": "https://x/fresh", "title": "t", "source": "upwork", "stage": "pass", "reasons": []},
+    ]
+    art.write_run_artifacts(rd, {"candidates": jobs}, {"s": 1})
+    layer.write_pending_add(jobs[0], "upwork", "pass", ["existing"])
+    layer.write_resolved_add(jobs[1]["url"], "pass", "seed")
+
+    n = sweep.run_recovery_sweep(runs)
+    urls = [e["url"] for e in layer.read_pending().entries()]
+    assert "https://x/fresh" in urls                 # свежий кандидат re-queue
+    assert urls.count("https://x/in-pending") == 1  # guard: дублей нет
+    assert "https://x/in-journal" not in urls       # guard: журнал (включая архивы)
+    assert n == 1
+
+    sweep.run_recovery_sweep(runs)  # повторный sweep идементен
+    assert [e["url"] for e in layer.read_pending().entries()] == urls
+    assert (rd / ".recovered").exists()

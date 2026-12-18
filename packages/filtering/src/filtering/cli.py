@@ -20,19 +20,23 @@ import argparse
 import json
 import sys
 
-from dedup import DedupStore
-
 from .engine import filter_job
-from .pending import PendingStore
-from .resolved import ResolvedError, ResolvedStore
-from .scores import ScoreError, ScoreStore
+from .resolved import ResolvedError
+from .scores import ScoreError
+
+
+def _layer():
+    # ЛЕДНИЙ импорт: filtering.cli → store_layer (store-layer зависит от filtering;
+    # module-level импорт создал бы циклическую зависимость пакетов).
+    from store_layer import api as layer
+
+    return layer
 
 
 def cmd_score(url: str, match: float, blockers: str | None, reason: str) -> int:
-    store = ScoreStore()
     blocker_list = [b.strip() for b in blockers.split(";") if b.strip()] if blockers else []
     try:
-        entry = store.add(url, match, blocker_list, reason)
+        entry = _layer().write_scores_add(url, match, blocker_list, reason)
     except ScoreError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -41,11 +45,9 @@ def cmd_score(url: str, match: float, blockers: str | None, reason: str) -> int:
 
 
 def cmd_retry() -> int:
-    store = PendingStore()
-    resolved_store = ResolvedStore()
-    seen = DedupStore()
-    scores = ScoreStore().by_url()
-    entries = store.entries()
+    layer = _layer()
+    scores = layer.read_scores().by_url()
+    entries = layer.read_pending().entries()
     resolved, still_pending = [], []
     for entry in entries:
         url = entry["url"]
@@ -56,7 +58,7 @@ def cmd_retry() -> int:
             # leave the queue, otherwise the decision is lost and the sweep
             # would resurrect the vacancy later.
             try:
-                resolved_store.add(
+                layer.write_resolved_add(
                     url, status, run_dir="",
                     source=entry["source"], stage=decision.stage,
                     match_percent=decision.match.match_percent if decision.match else None,
@@ -74,12 +76,11 @@ def cmd_retry() -> int:
                     "attempts": entry.get("attempts", 1),
                 })
                 continue
-            store.remove(url)
-            seen.mark_seen([url])
-            seen.save()
+            layer.write_pending_remove(url)
+            layer.write_seen_mark([url])
             resolved.append(decision.to_dict())
         else:
-            store.bump_attempts(url)
+            layer.write_pending_bump(url)
             still_pending.append(
                 {"url": url, "source": entry["source"],
                  "reasons": decision.reasons, "attempts": entry.get("attempts", 1) + 1}
@@ -90,8 +91,7 @@ def cmd_retry() -> int:
 
 
 def cmd_list() -> int:
-    store = PendingStore()
-    print(json.dumps(store.entries(), ensure_ascii=False, indent=2))
+    print(json.dumps(_layer().read_pending().entries(), ensure_ascii=False, indent=2))
     return 0
 
 

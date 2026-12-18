@@ -88,10 +88,25 @@ class ScoreStore:
         }
         self._scores[url] = entry
         if len(self._scores) > MAX_SCORES:
-            keep = sorted(self._scores, key=lambda u: self._scores[u]["scored_at"])[-MAX_SCORES:]
-            self._scores = {u: self._scores[u] for u in keep}
+            self._prune_protecting_active()
         self.save()
         return entry
+
+    def _prune_protecting_active(self):
+        """T015: prune защищает активные URL (FR-001/SC-003) через store_layer.active_url_guard
+        под global lock. Лимит применяется к неактивным URL; защищённые сохраняются даже при
+        превышении лимита (FR-002). Реентрантный global lock безопасен при вызове из write-API."""
+        from store_layer import api as layer
+
+        with layer.global_lock():
+            ordered = sorted(
+                self._scores, key=lambda u: self._scores[u]["scored_at"], reverse=True
+            )
+            keep_set = set(ordered[:MAX_SCORES])
+            for u in ordered[MAX_SCORES:]:  # oldest first
+                if layer.active_url_guard(u):
+                    keep_set.add(u)
+            self._scores = {u: self._scores[u] for u in self._scores if u in keep_set}
 
     def remove(self, url: str) -> None:
         self._scores.pop(url, None)
