@@ -51,15 +51,20 @@ Filtering rules are single-source-of-truth Obsidian MD files; Python holds no du
 CareerPilot/
 ├── pyproject.toml              ← workspace (shared .venv)
 ├── scripts/
-│   └── run_e2e.py              ← E2E orchestrator: fetch and report phases
+│   ├── run_e2e.py              ← E2E orchestrator: fetch and report phases
+│   ├── careerpilot.sh          ← unified MCP start/stop/status (:8933)
+│   └── lifecycle.sh            ← lifecycle components: opera, cron
 ├── packages/
 │   ├── shared-browser/         ← shared CDP client (Opera) + cloudflare guard
 │   ├── dedup/                  ← URL deduplication (dead_urls.json)
 │   ├── filtering/              ← multi-level filtering (MD hard filters + agent-scored Match)
+│   ├── adapter-upwork/         ← Upwork adapter (search, details, RemoteOK/WWR)
+│   ├── adapter-linkedin/       ← LinkedIn adapter (guest API)
+│   ├── careerpilot-mcp/        ← unified MCP server (:8933, 19 tools)
+│   ├── careerpilot-core/       ← fetch/report core (pipeline, stores)
+│   ├── store-layer/            ← store layer (atomic writes, locks)
 │   ├── reporting/              ← run reports (Jobs/YYYY-MM-DD.md)
 │   ├── notify/                 ← Telegram notifications
-│   ├── upwork-mcp/             ← upwork MCP server (:8931)
-│   └── linkedin-mcp/           ← linkedin MCP server (:8932)
 ├── IDEA.md                     ← plan, architecture and system status (outside git)
 ├── SKILLS.md
 └── README.md
@@ -88,16 +93,20 @@ uv sync
 ### 2. Start Opera with CDP port 9222
 
 Auto-recovery: `scripts/ensure_opera.py` checks :9222 and, when the port is
-dead, quits Opera and relaunches it with `--remote-debugging-port=9222`
-(default profile: cookies, logins and Opera VPN rules survive). The cron run
-and the fetch phase call it; if CDP is still dead after the restart, the run
-degrades to RemoteOK + We Work Remotely (no browser) and sends a Telegram
-notification instead of aborting.
+dead, TRIES to launch Opera with `--remote-debugging-port=9222` WITHOUT
+terminating already-running processes. The ownership record is created only
+when process ownership is proven; if the launch is handed to an existing
+single-instance Opera process, ownership is not confirmed and no record is
+created — a live CDP endpoint alone does not prove the process belongs to
+CareerPilot. The cron run and the fetch phase call it; if CDP is still dead,
+the run degrades to RemoteOK + We Work Remotely (no browser) and sends a
+Telegram notification instead of aborting. Stopping the browser is done only
+by `scripts/lifecycle.sh down opera`, which stops the instance only with a
+proven ownership record (otherwise it refuses with a non-zero exit code).
 
 Manual start (fallback):
 
 ```bash
-pkill -f "Opera.app/Contents/MacOS/Opera" 2>/dev/null; sleep 1
 "/Applications/Opera.app/Contents/MacOS/Opera" \
   --remote-debugging-port=9222 \
   --user-data-dir="$HOME/Library/Application Support/com.operasoftware.Opera" \
@@ -109,11 +118,13 @@ Upwork opens through Opera VPN, LinkedIn directly (split tunneling in the Opera 
 
 ### 3. Unified start/stop
 
-`scripts/careerpilot.sh start|stop|status` controls the whole stack in one
-command: start brings up Opera with CDP (:9222), both MCP servers (:8931,
-:8932) and resumes the cron job; stop pauses cron, stops the MCP servers and
-quits Opera; status prints the state of all three layers. Manual two-phase
-runs (next section) are independent of this script.
+`scripts/careerpilot.sh start|stop|status` controls the unified MCP server
+only (:8933, 19 tools). External dependencies are managed by the universal
+lifecycle orchestrator `scripts/lifecycle.sh {up|down|status} [component...]`
+(components: `opera`, `cron`, configuration `scripts/lifecycle.conf`);
+`scripts/lifecycle.sh down opera` stops the browser only with a proven
+ownership record. Manual two-phase runs (next section) are independent of
+these scripts.
 
 ### 4. Manual run (two phases)
 

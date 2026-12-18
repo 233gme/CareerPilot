@@ -57,3 +57,28 @@ def test_cli_score_bad_range_returns_2(tmp_path, monkeypatch):
     monkeypatch.setattr(scores_mod, "resolve_config_dir", lambda: tmp_path)
     rc = cli_main(["score", "--url", "u", "--match", "150"])
     assert rc == 2
+
+# --- T012 (RED): prune-защита активных URL (FR-001/SC-003) ---
+
+def test_prune_protects_active_urls_over_limit(tmp_path, monkeypatch):
+    """>2×MAX_SCORES добавлений: активные URL (pending) сохранены; усечение коснулось fill-URL."""
+    from filtering.pending import PendingStore
+    from filtering.scores import MAX_SCORES
+
+    monkeypatch.setenv("CAREERPILOT_CONFIG_DIR", str(tmp_path))
+    pending = PendingStore(path=tmp_path / "pending.json")
+    active = [f"https://x/active/{i}" for i in range(3)]
+    for u in active:
+        pending.add({"url": u, "title": "t"}, "upwork", "pass", ["active"])
+    store = ScoreStore(tmp_path / "scores.json")
+    # активные URL скорятся ПЕРВЫМИ (станут самыми старыми)
+    for u in active:
+        store.add(u, 90.0, None, "active score")
+    # затем >2×MAX_SCORES заполнителей: наивный newest-MAX prune снёс бы старые активные
+    for i in range(2 * MAX_SCORES + 10):
+        store.add(f"https://x/fill/{i}", 50.0, None, "fill")
+    for u in active:
+        assert store.get(u) is not None, f"active URL {u} lost by prune (FR-001/SC-003)"
+    # усечение всё-таки произошло: самые старые fill-URL удалены
+    assert store.get("https://x/fill/0") is None
+    assert len(store.by_url()) <= MAX_SCORES + len(active)

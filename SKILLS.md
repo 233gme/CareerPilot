@@ -13,49 +13,47 @@ Chrome/Chromium **запрещены** для этого проекта. Всё 
 ### Запуск Opera с CDP (автовосстановление)
 
 Основной способ — `scripts/ensure_opera.py`: проверяет :9222; если порт мёртв,
-мягко закрывает Opera и перезапускает её с `--remote-debugging-port=9222`
-(дефолтный профиль: cookies, логины и правила Opera VPN сохраняются), ждёт CDP
-до ~45 с. rc 0 — браузер жив, rc 1 — всё ещё мёртв.
+ПЫТАЕТСЯ запустить Opera с `--remote-debugging-port=9222` БЕЗ завершения уже
+работающих процессов. Ownership record создаётся только при доказанном владении
+процессом; если запуск передаётся существующему single-instance процессу Opera,
+владение не подтверждается и record не создаётся; сам факт живого CDP не
+доказывает принадлежность процесса CareerPilot. Ждёт CDP до ~45 с; rc 0 —
+браузер жив, rc 1 — всё ещё мёртв. Остановка экземпляра — только
+`scripts/lifecycle.sh down opera` при доказанном ownership (иначе отказ, rc 1).
 Вызывается из шага 1 cron-прогона и из `run_e2e.py fetch`: если CDP мёртв даже
-после перезапуска — прогон НЕ прерывается, а переходит в degraded-режим
+после попытки запуска — прогон НЕ прерывается, а переходит в degraded-режим
 (RemoteOK + We Work Remotely, без браузера) и шлёт Telegram-уведомление.
 
 Ручной запуск (fallback):
 ```bash
-# Остановить старые процессы
-pkill -f "Opera" 2>/dev/null
-sleep 1
-
-# Запустить с CDP-портом
+# Запустить с CDP-портом (только если CDP не отвечает)
 "/Applications/Opera.app/Contents/MacOS/Opera" \
   --remote-debugging-port=9222 \
   --user-data-dir="$HOME/Library/Application Support/com.operasoftware.Opera" \
   --no-first-run --no-default-browser-check
 ```
 
-### Запуск MCP-серверов
+### Запуск unified MCP
 ```bash
-# Активация venv
-source .venv/bin/activate
-
-# upwork-mcp (:8931)
-python -m upwork_mcp.server --http --port 8931
-
-# linkedin-mcp (:8932) — standalone FastAPI file (порт зашит в сервере)
-uv run python packages/linkedin-mcp/src/server.py
+# единый CareerPilot MCP (:8933, 19 инструментов)
+scripts/careerpilot.sh start
 ```
+Legacy-серверы `upwork-mcp` (:8931) и `linkedin-mcp` (:8932) удалены (T042);
+их код — в `packages/adapter-upwork` / `packages/adapter-linkedin`.
 
-### Единая команда запуска/остановки
-`scripts/careerpilot.sh {start|stop|status}` — единая точка управления стеком:
-- **start** — Opera CDP :9222 (`ensure_opera.py`) + MCP-серверы :8931/:8932 + `hermes cron resume 90a786702564`;
-- **stop** — `hermes cron pause` + остановка MCP-серверов + полный выход из Opera;
-- **status** — состояние всех трёх слоёв (CDP / порты / cron).
-Ручной прогон (fetch → score → report, README §4) скриптом не затрагивается.
+### Команды запуска/остановки
+- `scripts/careerpilot.sh {start|stop|status}` — ТОЛЬКО единый MCP (:8933);
+  внешние зависимости не затрагивает;
+- `scripts/lifecycle.sh {up|down|status} [component...]` — оркестратор
+  lifecycle-компонентов (`opera`, `cron`; конфигурация `scripts/lifecycle.conf`);
+  `scripts/lifecycle.sh down opera` останавливает браузер только при
+  доказанном ownership record.
+Ручной прогон (fetch → score → report, README §4) этими скриптами не затрагивается.
 
 ### Проверка работы
 ```bash
-curl http://127.0.0.1:8931/   # upwork-mcp
-curl http://127.0.0.1:8932/   # linkedin-mcp
+scripts/careerpilot.sh status   # единый MCP (:8933)
+scripts/lifecycle.sh status     # opera CDP / cron
 ```
 
 ---
@@ -224,7 +222,9 @@ decision = filter_job(job_dict, source="upwork")  # upwork|linkedin|remoteok|wew
 decision.status  # pass / skip / pending
 decision.to_dict()
 ```
-- MCP: тулза `upwork_filter_jobs` (upwork-mcp), POST `/jobs/filter` (linkedin-mcp), параметр `filter_jobs=True` у `remote_ok_fetch`/`weworkremotely_fetch`.
+- MCP: тулзы `upwork_filter_jobs` и `linkedin_filter_job` единого MCP
+  (`packages/careerpilot-mcp`, :8933); параметр `filter_jobs=True` у
+  `remote_ok_fetch`/`weworkremotely_fetch`.
 
 ### Обработка Pending (Hermes Agent)
 1. Остался Pending из-за нехватки данных вакансии → догрузить детали (MCP `get_job_details` / `/jobs/details`) и пересчитать.
@@ -264,7 +264,7 @@ decision.to_dict()
 ### Текущая архитектура (Hermes Agent)
 ```python
 # LLM недоступен из Python напрямую
-# Qwen3.6 работает только внутри Hermes Agent
+# Qwen4 работает только внутри Hermes Agent
 
 # Правильный способ — через Hermes Agent
 # 1. Написать sys_prompt и user_prompt
@@ -278,7 +278,7 @@ decision.to_dict()
 ### Распределение задач
 | Исполнитель | Задачи |
 |--------|--------|
-| **Hermes Agent (Qwen3.6-35B-A3B)** | Match-скоринг кандидатов, анализ требований, cover letters, классификация сообщений, рассуждения |
+| **Hermes Agent (Qwen4-35B-A3B-UD-IQ4_XS)** | Match-скоринг кандидатов, анализ требований, cover letters, классификация сообщений, рассуждения |
 
 Отдельного сервера моделей нет: вся LLM-работа выполняется агентом в контексте;
 Python получает только детерминированную часть (правила, валидация скоров,
@@ -335,7 +335,8 @@ Python получает только детерминированную част
 
 ### Дедупликация (пакет `dedup`)
 - Файл: `Config/dead_urls.json`, схема `{"last_search": iso, "urls": [...]}`.
-- Работает автоматически: `upwork_search_jobs(dedup=True)` и LinkedIn `/jobs/search*` (`"dedup": true` в теле запроса) фильтруют seen-URL и пишут новые в файл.
+- Работает автоматически: тулзы `upwork_search_jobs(dedup=True)` и
+  `linkedin_search_jobs` единого MCP (:8933) фильтруют seen-URL и пишут новые в файл.
 - Нормализация: query-параметры (`?trk=...`) и `#fragment` отбрасываются — URL с трекерами не плодят дубли.
 - Ручная проверка/очистка:
   ```bash
@@ -370,14 +371,11 @@ if "moment" in title.lower():
 
 ### Ошибка: "ModuleNotFoundError"
 ```bash
-# Пересобрать venv
-cd upwork-mcp
-uv pip install -e .
-cd linkedin-mcp
-uv pip install -e .
-cd shared-browser
-uv pip install -e .
+# Workspace-менеджер: полная синхронизация из корня репозитория
+uv sync
 ```
+Legacy-каталоги `upwork-mcp`/`linkedin-mcp` удалены (T042); пакеты ставятся
+из корня workspace.
 
 ### Ошибка: "Search не возвращает вакансии"
 ```python
@@ -392,8 +390,8 @@ uv pip install -e .
 
 ## 8. Добавление нового источника
 
-1. Создать `newsite-mcp/src/newsite_mcp/` с `server.py` и `tools/jobs.py`
-2. Добавить в `shared-browser/` поддержку нового браузера (если нужно)
+1. Создать пакет-адаптер `packages/newsite-adapter/src/newsite_adapter/` с `tools/jobs.py`
+2. Зарегистрировать тулзы адаптера в едином MCP `packages/careerpilot-mcp`
 3. Обновить `IDEA.md` — добавить источник в архитектуру
 4. Обновить `SKILLS.md` — добавить селекторы и URL-паттерны
 5. Добавить Hard Filters в `Config/Filters/<source>.md` (платформенный MD-файл — канон правил)
@@ -443,7 +441,7 @@ write-like-human, сохранить черновики в `Jobs/<YYYY-MM-DD>/dr
 ## 11. Плановый прогон (Блок 3, 2026-12-13)
 
 - Hermes cronjob `90a786702564` «CareerPilot E2E run (90m)»: schedule `every 90m` (решение пользователя 2026-12-13: не 30 мин, а 1 ч 30 мин — согласуется с правилом свежести Upwork <2ч), workdir — репо, deliver local, catch_up true.
-- Порядок внутри прогона: `scripts/ensure_opera.py` (автоперезапуск Opera с CDP, если :9222 мёртв; rc 1 → degraded-режим fetch: remoteok + weworkremotely + notify, прогон не прерывается) → запрос из `Config/settings.md` «Query-паттерны» (индекс = час суток mod длина списка) → `uv run python scripts/run_e2e.py fetch --limit 10 --query ...` → агент скорит кандидатов И записи очереди со «awaiting agent score» (`filtering.cli score`) → `uv run python scripts/run_e2e.py report --notify` (фаза сама разрешает pending-очередь по скорам: Pass попадают в отчёт, Skip — в dead_urls) → cover letter-черновики для Pass-вакансий (`Jobs/<date>/drafts/<HH-MM>/`, скилл write-like-human прикреплён к задаче).
+- Порядок внутри прогона: `scripts/ensure_opera.py` (пытается запустить Opera с CDP без завершения работающих процессов, если :9222 мёртв; ownership record создаётся только при доказанном владении — при передаче запуска существующему single-instance процессу владение не подтверждается; rc 1 → degraded-режим fetch: remoteok + weworkremotely + notify, прогон не прерывается) → запрос из `Config/settings.md` «Query-паттерны» (индекс = час суток mod длина списка) → `uv run python scripts/run_e2e.py fetch --limit 10 --query ...` → агент скорит кандидатов И записи очереди со «awaiting agent score» (`filtering.cli score`) → `uv run python scripts/run_e2e.py report --notify` (фаза сама разрешает pending-очередь по скорам: Pass попадают в отчёт, Skip — в dead_urls) → cover letter-черновики для Pass-вакансий (`Jobs/<date>/drafts/<HH-MM>/`, скилл write-like-human прикреплён к задаче).
 - Фаза `report` перед разрешением выполняет Recovery-sweep (последние 50 прогонов `runs/*/candidates.json`) и пишет все разрешения в `Config/resolved.json` (журнал до удаления); после первого live-прогона с разрешениями в `Config/` появляются журнал и, при ротации, архивы `Config/resolved_archive_YYYY-MM.json`.
 - Локальный сервер моделей не используется: скоринг выполняет сам агент (Qwen) в контексте прогона; прогревы/загрузки моделей не нужны.
 - Фаза `report` сама пишет/дополняет файл дня `Jobs/YYYY-MM-DD.md` и сама отправляет сводку в Telegram (`--notify`; `reporting.build_run_summary`).
@@ -457,4 +455,7 @@ write-like-human, сохранить черновики в `Jobs/<YYYY-MM-DD>/dr
 
 - Ручной запуск: `scripts/check_privacy.sh` — скан Git-tracked-файлов (`git ls-files`, checker исключает себя по пути) на категории: имя/фамилия кандидата, email, телефон, хэндл Telegram-бота (общая форма `<…>_hermes_bot`), Telegram bot token. stdout: категория, количество, имена файлов — значения совпадений НЕ печатаются. Exit 0 — чисто, 1 — найдены совпадения.
 - Опциональный pytest-gate: `CAREERPILOT_PRIVACY_GATE=1 uv run pytest scripts/test_privacy_scan.py -q` (без env-переменной тест пропускается, дефолтный suite не затрагивается). Покрывает: детект фейкового идентификатора, область = tracked-файлы, отсутствие self-match, чистоту реального дерева.
+- Область checker'а — Git-tracked файлы (`git ls-files`); untracked-файлы,
+  включая новые артефакты, автоматически не проверяются — для них требуется
+  отдельная проверка (ручной grep по категориям или gate-тест).
 - Чувствительные литералы в checker собираются на рантайме (полные идентификаторы в tracked-файле не хранятся); allowlist путей отсутствует, кроме самоисключения checker'а.

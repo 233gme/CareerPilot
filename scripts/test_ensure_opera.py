@@ -13,28 +13,40 @@ def _stub(items):
 
 
 def test_fetch_all_degraded_skips_browser_sources(monkeypatch):
-    import linkedin_mcp.tools.jobs as lj
-    import upwork_mcp.tools.jobs as uj
-    import upwork_mcp.tools.remote_boards as rb
+    from adapter_linkedin import platform as li
+    from adapter_upwork import platform as up
+    from careerpilot_core import fetch as core_fetch
 
-    monkeypatch.setattr(uj, "search_jobs", _stub([{"url": "up"}]))
-    monkeypatch.setattr(lj, "search_jobs", _stub([{"url": "li"}]))
-    monkeypatch.setattr(rb, "fetch_remoteok", _stub([{"url": "ro"}]))
-    monkeypatch.setattr(rb, "fetch_weworkremotely", _stub([{"url": "wwr"}]))
+    async def stub_up(query, **k):
+        return [{"url": "up"}]
 
-    sources, errors = asyncio.run(run_e2e.fetch_all("q", 1, browser=False))
+    async def stub_li(req):
+        return {"success": True, "data": [{"url": "li"}]}
+
+    async def stub_ro(limit=50, tags=None):
+        return [{"url": "ro"}]
+
+    async def stub_wwr(limit=50, category=None):
+        return [{"url": "wwr"}]
+
+    monkeypatch.setattr(up, "search_jobs_adapter", stub_up)
+    monkeypatch.setattr(li, "search_jobs_direct_adapter", stub_li)
+    monkeypatch.setattr(up, "remote_ok_fetch_adapter", stub_ro)
+    monkeypatch.setattr(up, "weworkremotely_fetch_adapter", stub_wwr)
+
+    sources, errors = asyncio.run(core_fetch.fetch_sources("q", 1, browser=False))
     assert set(sources) == {"remoteok", "weworkremotely"}
     assert errors == {}
 
-    sources, errors = asyncio.run(run_e2e.fetch_all("q", 1, browser=True))
+    sources, errors = asyncio.run(core_fetch.fetch_sources("q", 1, browser=True))
     assert set(sources) == {"upwork", "linkedin", "remoteok", "weworkremotely"}
     assert errors == {}
 
 
 def test_failing_source_retried_once_then_skipped(monkeypatch):
-    import linkedin_mcp.tools.jobs as lj
-    import upwork_mcp.tools.jobs as uj
-    import upwork_mcp.tools.remote_boards as rb
+    from adapter_linkedin import platform as li
+    from adapter_upwork import platform as up
+    from careerpilot_core import fetch as core_fetch
 
     attempts = {"n": 0}
 
@@ -42,13 +54,22 @@ def test_failing_source_retried_once_then_skipped(monkeypatch):
         attempts["n"] += 1
         raise ConnectionError("browser gone")
 
-    monkeypatch.setattr(uj, "search_jobs", dead)
-    monkeypatch.setattr(lj, "search_jobs", _stub([{"url": "li"}]))
-    monkeypatch.setattr(rb, "fetch_remoteok", _stub([{"url": "ro"}]))
-    monkeypatch.setattr(rb, "fetch_weworkremotely", _stub([{"url": "wwr"}]))
-    monkeypatch.setattr(run_e2e.asyncio, "sleep", _no_sleep)
+    async def stub_li(req):
+        return {"success": True, "data": [{"url": "li"}]}
 
-    sources, errors = asyncio.run(run_e2e.fetch_all("q", 1, browser=True))
+    async def stub_ro(limit=50, tags=None):
+        return [{"url": "ro"}]
+
+    async def stub_wwr(limit=50, category=None):
+        return [{"url": "wwr"}]
+
+    monkeypatch.setattr(up, "search_jobs_adapter", dead)
+    monkeypatch.setattr(li, "search_jobs_direct_adapter", stub_li)
+    monkeypatch.setattr(up, "remote_ok_fetch_adapter", stub_ro)
+    monkeypatch.setattr(up, "weworkremotely_fetch_adapter", stub_wwr)
+    monkeypatch.setattr(core_fetch.asyncio, "sleep", _no_sleep)
+
+    sources, errors = asyncio.run(core_fetch.fetch_sources("q", 1, browser=True))
     assert attempts["n"] == 2  # exactly one retry
     assert "upwork" not in sources and "upwork" in errors
     assert set(sources) == {"linkedin", "remoteok", "weworkremotely"}

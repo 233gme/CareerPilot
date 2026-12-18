@@ -5,11 +5,14 @@ description = "CareerPilot - Upwork and LinkedIn job search automation"
 requires-python = ">=3.12"
 dependencies = [
     "shared-browser",
-    "upwork-mcp",
-    "linkedin-mcp",
     "dedup",
     "filtering",
     "reporting",
+    "store-layer",
+    "careerpilot-core",
+    "careerpilot-mcp",
+    "adapter-upwork",
+    "adapter-linkedin",
 ]
 
 [dependency-groups]
@@ -23,21 +26,27 @@ dev = [
 [tool.uv.workspace]
 members = [
     "packages/shared-browser",
-    "packages/upwork-mcp",
-    "packages/linkedin-mcp",
     "packages/dedup",
     "packages/filtering",
     "packages/reporting",
     "packages/notify",
+    "packages/store-layer",
+    "packages/careerpilot-core",
+    "packages/careerpilot-mcp",
+    "packages/adapter-upwork",
+    "packages/adapter-linkedin",
 ]
 
 [tool.uv.sources]
 shared-browser = { workspace = true }
-upwork-mcp = { workspace = true }
 notify = { workspace = true }
-linkedin-mcp = { workspace = true }
 dedup = { workspace = true }
 filtering = { workspace = true }
+store-layer = { workspace = true }
+careerpilot-core = { workspace = true }
+careerpilot-mcp = { workspace = true }
+adapter-upwork = { workspace = true }
+adapter-linkedin = { workspace = true }
 reporting = { workspace = true }
 
 [tool.ruff]
@@ -47,10 +56,13 @@ line-length = 120
 testpaths = [
     "scripts",
     "packages/shared-browser/tests",
-    "packages/upwork-mcp/tests",
-    "packages/linkedin-mcp/tests",
     "packages/dedup/tests",
     "packages/filtering/tests",
     "packages/reporting/tests",
     "packages/notify/tests",
+    "packages/store-layer/tests",
+    "packages/careerpilot-core/tests",
+    "packages/careerpilot-mcp/tests",
+    "packages/adapter-upwork/tests",
+    "packages/adapter-linkedin/tests",
 ]

@@ -48,16 +48,13 @@ def _retry_env(monkeypatch, tmp_path):
     (cfg / "Filters" / "WE_WORK_REMOTELY.md").write_text(WWR_MD, encoding="utf-8")
     (cfg / "MATCH_FILTER.md").write_text(MATCH_MD, encoding="utf-8")
     monkeypatch.setattr(fengine, "resolve_config_dir", lambda: cfg)
-
-    monkeypatch.setattr(cli, "PendingStore", lambda: PendingStore(path=tmp_path / "pending.json"))
-    monkeypatch.setattr(cli, "ScoreStore", lambda: ScoreStore(path=tmp_path / "scores.json"))
-    monkeypatch.setattr(cli, "ResolvedStore", lambda: ResolvedStore(path=tmp_path / "resolved.json"))
-    monkeypatch.setattr(cli, "DedupStore", lambda: DedupStore(path=tmp_path / "dead.json"))
+    # T011: cli работает через store-layer; изоляция через CAREERPILOT_CONFIG_DIR
+    monkeypatch.setenv("CAREERPILOT_CONFIG_DIR", str(cfg))
     return SimpleNamespace(
-        pending_path=tmp_path / "pending.json",
-        scores_path=tmp_path / "scores.json",
-        resolved_path=tmp_path / "resolved.json",
-        dead_path=tmp_path / "dead.json",
+        pending_path=cfg / "pending.json",
+        scores_path=cfg / "scores.json",
+        resolved_path=cfg / "resolved.json",
+        dead_path=cfg / "dead_urls.json",
     )
 
 
@@ -96,7 +93,8 @@ def test_retry_skip_records_resolved_and_marks_seen(monkeypatch, tmp_path):
 
 def test_retry_journal_failure_keeps_pending(monkeypatch, tmp_path, capsys):
     env = _retry_env(monkeypatch, tmp_path)
-    monkeypatch.setattr(cli, "ResolvedStore", lambda: BrokenResolved(path=env.resolved_path))
+    from store_layer import api as layer
+    monkeypatch.setattr(layer, "ResolvedStore", lambda: BrokenResolved(path=env.resolved_path))
     _seed_pending(env)
     ScoreStore(path=env.scores_path).add(JOB["url"], 80.0, [], "agent score")
     assert cli.main(["retry"]) == 0

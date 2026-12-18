@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# CareerPilot unified control: start / stop / status.
+# CareerPilot unified MCP control: start / stop / status.
 #
-# start — Opera CDP :9222 (ensure_opera.py) + MCP servers :8931/:8932 + cron resume
-# stop  — cron pause + MCP servers down + Opera quit
-# status — состояние всех трёх слоёв
+# SCOPE: единый CareerPilot MCP только. Внешние зависимости (Opera CDP,
+# Hermes cron и прочие сервисы) НЕ запускаются и НЕ останавливаются этими
+# командами — ими управляет универсальный оркестратор lifecycle-компонентов
+# scripts/lifecycle.sh (компоненты: scripts/lifecycle/<name>.sh, конфигурация:
+# scripts/lifecycle.conf).
 #
 # Manual two-phase runs are NOT touched by this script:
 #   uv run python scripts/run_e2e.py fetch --limit N --query "..."
@@ -11,73 +13,80 @@
 set -u
 cd "$(dirname "$0")/.." || exit 1
 
-JOB_ID="90a786702564"
-UPWORK_PORT=8931
-LINKEDIN_PORT=8932
+MCP_PORT="${CAREERPILOT_MCP_PORT:-8933}"
+READINESS_TIMEOUT="${CAREERPILOT_MCP_READINESS_TIMEOUT:-30}"
 LOG_DIR="${TMPDIR:-/tmp}"
+MCP_MODULE="careerpilot_mcp.server"
 
-http_alive() { curl -s -m 2 -o /dev/null "http://127.0.0.1:$1/"; }
-cdp_alive() { curl -s -m 3 -o /dev/null http://127.0.0.1:9222/json/version; }
+# Валидация порта до любого использования: пустое/нечисловое значение не должно
+# доходить до `lsof -ti tcp:` (ошибка "unacceptable port specification") и до
+# URL readiness-пробы. Проверка одна на все команды (start/stop/status).
+case "$MCP_PORT" in
+    ''|*[!0-9]*) echo "FATAL: invalid MCP port: '$MCP_PORT' (CAREERPILOT_MCP_PORT)"; exit 1 ;;
+esac
+if [ "$MCP_PORT" -lt 1 ] || [ "$MCP_PORT" -gt 65535 ]; then
+    echo "FATAL: MCP port out of range: $MCP_PORT"
+    exit 1
+fi
+
+# Readiness единого CareerPilot MCP: HTTP-проба /mcp на порту транспорта.
+# Сервер отвечает на GET /mcp кодом 200/405/406; 404/000 = readiness не пройден.
+mcp_http_alive() {
+    code=$(curl -s -m 2 -o /dev/null -w "%{http_code}" "http://127.0.0.1:$MCP_PORT/mcp" 2>/dev/null || echo 000)
+    case "$code" in
+        200|405|406) return 0 ;;
+        *) return 1 ;;
+    esac
+}
 
 cmd_start() {
-    echo "== Opera CDP :9222 =="
-    if cdp_alive; then
-        echo "opera: already running with CDP"
-    else
-        uv run python scripts/ensure_opera.py || { echo "FATAL: Opera CDP not up"; exit 1; }
+    if mcp_http_alive; then
+        echo "careerpilot-mcp :$MCP_PORT already running"
+        return 0
     fi
-
-    echo "== MCP servers =="
-    if http_alive "$UPWORK_PORT"; then
-        echo "upwork-mcp :$UPWORK_PORT already running"
+    nohup uv run python -m "$MCP_MODULE" --http --port "$MCP_PORT" \
+        >"$LOG_DIR/careerpilot-mcp.log" 2>&1 &
+    started_pid=$!
+    ready=0
+    for _ in $(seq 1 "$READINESS_TIMEOUT"); do
+        if mcp_http_alive; then ready=1; break; fi
+        sleep 1
+    done
+    if [ "$ready" -eq 1 ]; then
+        echo "careerpilot-mcp :$MCP_PORT started (pid $started_pid)"
     else
-        nohup uv run python -m upwork_mcp.server --http --port "$UPWORK_PORT" \
-            >"$LOG_DIR/careerpilot-upwork-mcp.log" 2>&1 &
-        echo "upwork-mcp :$UPWORK_PORT started (pid $!)"
+        echo "FATAL: careerpilot-mcp readiness timeout (${READINESS_TIMEOUT}s)"
+        exit 1
     fi
-    if http_alive "$LINKEDIN_PORT"; then
-        echo "linkedin-mcp :$LINKEDIN_PORT already running"
-    else
-        nohup uv run python packages/linkedin-mcp/src/server.py \
-            >"$LOG_DIR/careerpilot-linkedin-mcp.log" 2>&1 &
-        echo "linkedin-mcp :$LINKEDIN_PORT started (pid $!)"
-    fi
-
-    echo "== cron =="
-    if hermes cron resume "$JOB_ID" >/dev/null 2>&1; then
-        echo "cron $JOB_ID resumed"
-    else
-        echo "WARN: cron resume failed (gateway down?)"
-    fi
-    sleep 2
-    cmd_status
 }
 
 cmd_stop() {
-    echo "== cron =="
-    hermes cron pause "$JOB_ID" >/dev/null 2>&1 \
-        && echo "cron $JOB_ID paused" \
-        || echo "WARN: cron pause failed (already paused? gateway down?)"
-
-    echo "== MCP servers =="
-    pkill -f "upwork_mcp.server" 2>/dev/null && echo "upwork-mcp stopped" || echo "upwork-mcp not running"
-    pkill -f "linkedin-mcp/src/server.py" 2>/dev/null && echo "linkedin-mcp stopped" || echo "linkedin-mcp not running"
-
-    echo "== Opera =="
-    osascript -e 'tell application "Opera" to quit' >/dev/null 2>&1
-    sleep 2
-    if pgrep -x Opera >/dev/null 2>&1; then
-        pkill -x Opera 2>/dev/null && echo "opera: force-killed" || echo "opera: still running"
-    else
-        echo "opera: quit"
+    pids=$(lsof -nP -t -iTCP:"$MCP_PORT" -sTCP:LISTEN 2>/dev/null || true)
+    if [ -z "$pids" ]; then
+        echo "careerpilot-mcp :$MCP_PORT not running"
+        return 0
     fi
+    stopped=0
+    for pid in $pids; do
+        # Идентичность подтверждается хелпером по ТРЕМ argv процесса (sysctl
+        # KERN_PROCARGS2 на macOS), element-wise, плюс pid обязан слушать порт.
+        if uv run python scripts/proc_check.py mcp "$pid" "$MCP_PORT" 2>/dev/null; then
+            if kill "$pid" 2>/dev/null; then
+                echo "careerpilot-mcp :$MCP_PORT stopped (pid $pid)"
+                stopped=1
+            else
+                echo "WARN: kill failed (pid $pid)"
+            fi
+        else
+            # Идентичность не подтверждена (аргументы/порт) — не трогаем процесс.
+            echo "WARN: pid $pid on :$MCP_PORT is not a confirmed unified MCP — refusing to kill"
+        fi
+    done
+    [ "$stopped" -eq 1 ] || echo "WARN: no unified MCP process stopped on :$MCP_PORT"
 }
 
 cmd_status() {
-    cdp_alive && echo "opera-cdp: UP (:9222)" || echo "opera-cdp: DOWN"
-    http_alive "$UPWORK_PORT" && echo "upwork-mcp: UP (:8931)" || echo "upwork-mcp: DOWN"
-    http_alive "$LINKEDIN_PORT" && echo "linkedin-mcp: UP (:8932)" || echo "linkedin-mcp: DOWN"
-    hermes cron list 2>/dev/null | grep -i "$JOB_ID" || echo "cron job $JOB_ID: not listed"
+    mcp_http_alive && echo "careerpilot-mcp: UP (:${MCP_PORT})" || echo "careerpilot-mcp: DOWN (:${MCP_PORT})"
 }
 
 case "${1:-}" in

@@ -1,0 +1,1533 @@
+diff --git a/scripts/careerpilot.sh b/scripts/careerpilot.sh
+index 393f274..f55859d 100755
+--- a/scripts/careerpilot.sh
++++ b/scripts/careerpilot.sh
+@@ -1,9 +1,11 @@
+ #!/usr/bin/env bash
+-# CareerPilot unified control: start / stop / status.
++# CareerPilot unified MCP control: start / stop / status.
+ #
+-# start — Opera CDP :9222 (ensure_opera.py) + MCP servers :8931/:8932 + cron resume
+-# stop  — cron pause + MCP servers down + Opera quit
+-# status — состояние всех трёх слоёв
++# SCOPE: единый CareerPilot MCP только. Внешние зависимости (Opera CDP,
++# Hermes cron и прочие сервисы) НЕ запускаются и НЕ останавливаются этими
++# командами — ими управляет универсальный оркестратор lifecycle-компонентов
++# scripts/lifecycle.sh (компоненты: scripts/lifecycle/<name>.sh, конфигурация:
++# scripts/lifecycle.conf).
+ #
+ # Manual two-phase runs are NOT touched by this script:
+ #   uv run python scripts/run_e2e.py fetch --limit N --query "..."
+@@ -11,73 +13,80 @@
+ set -u
+ cd "$(dirname "$0")/.." || exit 1
+ 
+-JOB_ID="90a786702564"
+-UPWORK_PORT=8931
+-LINKEDIN_PORT=8932
++MCP_PORT="${CAREERPILOT_MCP_PORT:-8933}"
++READINESS_TIMEOUT="${CAREERPILOT_MCP_READINESS_TIMEOUT:-30}"
+ LOG_DIR="${TMPDIR:-/tmp}"
++MCP_MODULE="careerpilot_mcp.server"
+ 
+-http_alive() { curl -s -m 2 -o /dev/null "http://127.0.0.1:$1/"; }
+-cdp_alive() { curl -s -m 3 -o /dev/null http://127.0.0.1:9222/json/version; }
++# Валидация порта до любого использования: пустое/нечисловое значение не должно
++# доходить до `lsof -ti tcp:` (ошибка "unacceptable port specification") и до
++# URL readiness-пробы. Проверка одна на все команды (start/stop/status).
++case "$MCP_PORT" in
++    ''|*[!0-9]*) echo "FATAL: invalid MCP port: '$MCP_PORT' (CAREERPILOT_MCP_PORT)"; exit 1 ;;
++esac
++if [ "$MCP_PORT" -lt 1 ] || [ "$MCP_PORT" -gt 65535 ]; then
++    echo "FATAL: MCP port out of range: $MCP_PORT"
++    exit 1
++fi
+ 
+-cmd_start() {
+-    echo "== Opera CDP :9222 =="
+-    if cdp_alive; then
+-        echo "opera: already running with CDP"
+-    else
+-        uv run python scripts/ensure_opera.py || { echo "FATAL: Opera CDP not up"; exit 1; }
+-    fi
++# Readiness единого CareerPilot MCP: HTTP-проба /mcp на порту транспорта.
++# Сервер отвечает на GET /mcp кодом 200/405/406; 404/000 = readiness не пройден.
++mcp_http_alive() {
++    code=$(curl -s -m 2 -o /dev/null -w "%{http_code}" "http://127.0.0.1:$MCP_PORT/mcp" 2>/dev/null || echo 000)
++    case "$code" in
++        200|405|406) return 0 ;;
++        *) return 1 ;;
++    esac
++}
+ 
+-    echo "== MCP servers =="
+-    if http_alive "$UPWORK_PORT"; then
+-        echo "upwork-mcp :$UPWORK_PORT already running"
+-    else
+-        nohup uv run python -m upwork_mcp.server --http --port "$UPWORK_PORT" \
+-            >"$LOG_DIR/careerpilot-upwork-mcp.log" 2>&1 &
+-        echo "upwork-mcp :$UPWORK_PORT started (pid $!)"
+-    fi
+-    if http_alive "$LINKEDIN_PORT"; then
+-        echo "linkedin-mcp :$LINKEDIN_PORT already running"
+-    else
+-        nohup uv run python packages/linkedin-mcp/src/server.py \
+-            >"$LOG_DIR/careerpilot-linkedin-mcp.log" 2>&1 &
+-        echo "linkedin-mcp :$LINKEDIN_PORT started (pid $!)"
++cmd_start() {
++    if mcp_http_alive; then
++        echo "careerpilot-mcp :$MCP_PORT already running"
++        return 0
+     fi
+-
+-    echo "== cron =="
+-    if hermes cron resume "$JOB_ID" >/dev/null 2>&1; then
+-        echo "cron $JOB_ID resumed"
++    nohup uv run python -m "$MCP_MODULE" --http --port "$MCP_PORT" \
++        >"$LOG_DIR/careerpilot-mcp.log" 2>&1 &
++    started_pid=$!
++    ready=0
++    for _ in $(seq 1 "$READINESS_TIMEOUT"); do
++        if mcp_http_alive; then ready=1; break; fi
++        sleep 1
++    done
++    if [ "$ready" -eq 1 ]; then
++        echo "careerpilot-mcp :$MCP_PORT started (pid $started_pid)"
+     else
+-        echo "WARN: cron resume failed (gateway down?)"
++        echo "FATAL: careerpilot-mcp readiness timeout (${READINESS_TIMEOUT}s)"
++        exit 1
+     fi
+-    sleep 2
+-    cmd_status
+ }
+ 
+ cmd_stop() {
+-    echo "== cron =="
+-    hermes cron pause "$JOB_ID" >/dev/null 2>&1 \
+-        && echo "cron $JOB_ID paused" \
+-        || echo "WARN: cron pause failed (already paused? gateway down?)"
+-
+-    echo "== MCP servers =="
+-    pkill -f "upwork_mcp.server" 2>/dev/null && echo "upwork-mcp stopped" || echo "upwork-mcp not running"
+-    pkill -f "linkedin-mcp/src/server.py" 2>/dev/null && echo "linkedin-mcp stopped" || echo "linkedin-mcp not running"
+-
+-    echo "== Opera =="
+-    osascript -e 'tell application "Opera" to quit' >/dev/null 2>&1
+-    sleep 2
+-    if pgrep -x Opera >/dev/null 2>&1; then
+-        pkill -x Opera 2>/dev/null && echo "opera: force-killed" || echo "opera: still running"
+-    else
+-        echo "opera: quit"
++    pids=$(lsof -nP -t -iTCP:"$MCP_PORT" -sTCP:LISTEN 2>/dev/null || true)
++    if [ -z "$pids" ]; then
++        echo "careerpilot-mcp :$MCP_PORT not running"
++        return 0
+     fi
++    stopped=0
++    for pid in $pids; do
++        # Идентичность подтверждается хелпером по ТРЕМ argv процесса (sysctl
++        # KERN_PROCARGS2 на macOS), element-wise, плюс pid обязан слушать порт.
++        if uv run python scripts/proc_check.py mcp "$pid" "$MCP_PORT" 2>/dev/null; then
++            if kill "$pid" 2>/dev/null; then
++                echo "careerpilot-mcp :$MCP_PORT stopped (pid $pid)"
++                stopped=1
++            else
++                echo "WARN: kill failed (pid $pid)"
++            fi
++        else
++            # Идентичность не подтверждена (аргументы/порт) — не трогаем процесс.
++            echo "WARN: pid $pid on :$MCP_PORT is not a confirmed unified MCP — refusing to kill"
++        fi
++    done
++    [ "$stopped" -eq 1 ] || echo "WARN: no unified MCP process stopped on :$MCP_PORT"
+ }
+ 
+ cmd_status() {
+-    cdp_alive && echo "opera-cdp: UP (:9222)" || echo "opera-cdp: DOWN"
+-    http_alive "$UPWORK_PORT" && echo "upwork-mcp: UP (:8931)" || echo "upwork-mcp: DOWN"
+-    http_alive "$LINKEDIN_PORT" && echo "linkedin-mcp: UP (:8932)" || echo "linkedin-mcp: DOWN"
+-    hermes cron list 2>/dev/null | grep -i "$JOB_ID" || echo "cron job $JOB_ID: not listed"
++    mcp_http_alive && echo "careerpilot-mcp: UP (:${MCP_PORT})" || echo "careerpilot-mcp: DOWN (:${MCP_PORT})"
+ }
+ 
+ case "${1:-}" in
+diff --git a/scripts/ensure_opera.py b/scripts/ensure_opera.py
+index 9e3dd0a..be428dd 100644
+--- a/scripts/ensure_opera.py
++++ b/scripts/ensure_opera.py
+@@ -10,12 +10,22 @@ degraded fetch (sources without a browser).
+ 
+ from __future__ import annotations
+ 
++import json
++import os
+ import subprocess
++import sys
++import tempfile
+ import time
+ import urllib.request
+ 
+ CDP_URL = "http://127.0.0.1:9222/json/version"
+ OPERA_BIN = "/Applications/Opera.app/Contents/MacOS/Opera"
++# Record of the Opera instance CareerPilot actually launched (ownership proof
++# for lifecycle down). Path overridable for isolated tests.
++RECORD_PATH = os.environ.get(
++    "CAREERPILOT_OPERA_RECORD",
++    os.path.join(tempfile.gettempdir(), "careerpilot-opera-instance"),
++)
+ 
+ 
+ def cdp_alive(timeout: float = 3) -> bool:
+@@ -26,25 +36,94 @@ def cdp_alive(timeout: float = 3) -> bool:
+         return False
+ 
+ 
+-def _opera_running() -> bool:
+-    return subprocess.run(["pgrep", "-x", "Opera"], capture_output=True).returncode == 0
++def _cdp_listener_pids(port: int = 9222) -> list[int]:
++    """Pid процессов в состоянии TCP LISTEN на CDP-порту (не ESTABLISHED)."""
++    r = subprocess.run(["lsof", "-nP", "-t", "-iTCP:%d" % port, "-sTCP:LISTEN"],
++                       capture_output=True, text=True)
++    return [int(p) for p in r.stdout.split()]
++
++
++def _process_looks_like_cdp_opera(pid: int, port: int = 9222) -> bool:
++    """Процесс запущен ИЗ Opera-бинаря CareerPilot и имеет CDP-флаг?
++
++    Исполняемый файл проверяется по реальному exe-пути из KERN_PROCARGS2
++    (kernel-provided, НЕ argv[0] — argv[0] подделывается через exec -a; на macOS
++    `ps -o comm` тоже отдаёт argv[0], поэтому comm не используется), полученным
++    через scripts/proc_check.py (mode `exe`). Токен --remote-debugging-port=<port>
++    проверяется по полной командной строке. Наличие только аргумента НЕ является
++    доказательством: процесс с подменённым argv[0] отклоняется.
++    """
++    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "proc_check.py")
++    r = subprocess.run([sys.executable, script, "exe", str(pid)],
++                       capture_output=True, text=True)
++    if r.returncode != 0:
++        return False
++    try:
++        exe = json.loads(r.stdout)
++    except ValueError:
++        return False
++    if exe != OPERA_BIN:
++        return False
++    cmd = subprocess.run(["ps", "-p", str(pid), "-o", "command="],
++                         capture_output=True, text=True)
++    return f"--remote-debugging-port={port}" in cmd.stdout.split()
++
++
++def _record_instance(pid: int) -> None:
++    """Persist ownership proof: pid + process start time + port.
++
++    Ownership доказывается ТОЛЬКО связкой: единственный listener CDP-порта ==
++    pid, который вернул наш subprocess.Popen при фактическом запуске Opera
++    (плюс argv этого процесса == Opera-бинарь с CDP-флагом). lsof/порт/argv/
++    pid по отдельности доказательством НЕ являются: если CDP слушает чужой
++    экземпляр (пользовательский Opera, делегирование single-instance), несколько
++    pid или наш процесс не listener — record НЕ создаётся и `down` остановку
++    запрещает. Атомарная запись: временный файл в том же каталоге + fsync +
++    os.replace (никогда не видно частичного/повреждённого record); права 0600;
++    временный файл удаляется при ошибке. lstart делает record непригодным после
++    PID reuse.
++    """
++    listeners = _cdp_listener_pids()
++    if listeners != [pid] or not _process_looks_like_cdp_opera(pid):
++        print(f"opera: ownership not proven (listeners={listeners}, launched pid={pid})"
++              " — ownership record NOT written")
++        return
++    lstart = subprocess.run(
++        ["ps", "-p", str(pid), "-o", "lstart="], capture_output=True, text=True
++    ).stdout.strip()
++    content = (
++        f"pid={pid}\n"
++        f"lstart={lstart}\n"
++        f"port=9222\n"
++        f"launched_at={time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}\n"
++    )
++    directory = os.path.dirname(RECORD_PATH) or "."
++    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".careerpilot-opera-instance.")
++    try:
++        with os.fdopen(fd, "w", encoding="utf-8") as fh:
++            fh.write(content)
++            fh.flush()
++            os.fsync(fh.fileno())
++        os.chmod(tmp, 0o600)
++        os.replace(tmp, RECORD_PATH)
++    except BaseException:
++        try:
++            os.unlink(tmp)
++        except OSError:
++            pass
++        raise
+ 
+ 
+ def restart_opera(wait: float = 45) -> bool:
+-    """Quit Opera if needed, relaunch with CDP, wait until :9222 answers."""
+-    if _opera_running():
+-        subprocess.run(
+-            ["osascript", "-e", 'tell application "Opera" to quit'],
+-            capture_output=True, timeout=15,
+-        )
+-        for _ in range(15):
+-            if not _opera_running():
+-                break
+-            time.sleep(1)
+-        else:
+-            subprocess.run(["pkill", "-x", "Opera"], capture_output=True)
+-            time.sleep(2)
+-    subprocess.Popen(
++    """Собственный CDP-экземпляр: сначала проверка CDP; если мёртв — запуск
++    своего экземпляра БЕЗ воздействия на уже работающие процессы (никаких
++    quit/pkill/osascript). Ownership record создаётся только если связку
++    ownership можно доказать (_record_instance): чужой CDP-listener не
++    присваивается, при недоказуемости record не создаётся и остановка
++    неизвестного экземпляра запрещена."""
++    if cdp_alive():
++        return True
++    proc = subprocess.Popen(
+         [OPERA_BIN, "--remote-debugging-port=9222"],
+         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+         start_new_session=True,
+@@ -52,6 +131,7 @@ def restart_opera(wait: float = 45) -> bool:
+     deadline = time.time() + wait
+     while time.time() < deadline:
+         if cdp_alive():
++            _record_instance(proc.pid)
+             return True
+         time.sleep(2)
+     return cdp_alive()
+diff --git a/scripts/proc_check.py b/scripts/proc_check.py
+new file mode 100644
+index 0000000..ba35ca5
+--- /dev/null
++++ b/scripts/proc_check.py
+@@ -0,0 +1,140 @@
++"""True argv of a process on macOS via sysctl KERN_PROCARGS2 + identity checks.
++
++Modes:
++  argv PID            -> JSON array of the process argv (true boundaries)
++  mcp PID PORT        -> rc 0 iff argv == [<exe>, "-m", "careerpilot_mcp.server",
++                        "--http", "--port", PORT] (element-wise) AND pid listens PORT
++  opera-arg PID ARG   -> rc 0 iff ARG is an exact argv element
++
++Fail-safe: any error (bad pid, sysctl failure, parse issue) -> rc 1, so callers
++(refuse-to-stop paths) stay on the safe side.
++"""
++
++from __future__ import annotations
++
++import ctypes
++import json
++import subprocess
++import sys
++
++CTL_KERN = 1
++KERN_PROCARGS2 = 49
++MCP_MODULE = "careerpilot_mcp.server"
++
++
++def parse_procargs2(data: bytes) -> tuple[str, list[str]]:
++    """Parse a KERN_PROCARGS2 buffer into (exe_path, argv[0..argc-1]).
++
++    Layout (macOS): int32 argc; NUL-terminated exe path (KERNEL-provided real
++    executable — NOT argv[0], which is spoofable); padding NULs; then exactly
++    argc NUL-terminated argument strings (argv[0] == exe path in practice),
++    then envp. Empty argument strings INSIDE argv are preserved; only the
++    padding NULs immediately after the exe path are skipped. Any ambiguity/
++    truncation raises ValueError (callers fail safe).
++    """
++    if len(data) < 4:
++        raise ValueError("buffer too short for argc")
++    argc = int.from_bytes(data[:4], "little")
++    if argc <= 0 or argc > 4096:
++        raise ValueError(f"implausible argc={argc}")
++    pos = 4
++
++    def take_string() -> bytes:
++        nonlocal pos
++        j = data.find(b"\0", pos)
++        if j < 0:
++            raise ValueError("truncated buffer: string without NUL")
++        s = data[pos:j]
++        pos = j + 1
++        return s
++
++    exe = take_string().decode("utf-8", "replace")
++    # padding перед argv[0]: подряд идущие NUL сразу после exe-пути
++    while pos < len(data) and data[pos] == 0:
++        pos += 1
++    args = [take_string().decode("utf-8", "replace") for _ in range(argc)]
++    return exe, args
++
++
++def argv_of(pid: int) -> list[str]:
++    return parse_procargs2(sysctl_procargs2(pid))[1]
++
++
++def exe_of(pid: int) -> str:
++    return parse_procargs2(sysctl_procargs2(pid))[0]
++
++
++def sysctl_procargs2(pid: int) -> bytes:
++    libc = ctypes.CDLL("libc.dylib", use_errno=True)
++    mib = (ctypes.c_int * 4)(CTL_KERN, KERN_PROCARGS2, pid, 0)
++    size = ctypes.c_size_t(0)
++    # size probe (buffer NULL)
++    libc.sysctl(mib, 4, None, ctypes.byref(size), None, 0)
++    if size.value == 0:
++        raise RuntimeError("sysctl size probe failed")
++    buf = ctypes.create_string_buffer(size.value)
++    if libc.sysctl(mib, 4, buf, ctypes.byref(size), None, 0) != 0:
++        raise RuntimeError("sysctl KERN_PROCARGS2 failed")
++    return buf.raw[: size.value]
++
++
++def listens(pid: int, port: int) -> bool:
++    """Pid реально слушает порт в состоянии TCP LISTEN (не ESTABLISHED).
++
++    lsof -sTCP:LISTEN отфильтровывает по состоянию сокета; ошибка команды
++    (rc не 0/1) — fail-safe False (владельцем порта считаем только
++    подтверждённый LISTEN).
++    """
++    r = subprocess.run(["lsof", "-nP", "-t", "-iTCP:%d" % port, "-sTCP:LISTEN"],
++                       capture_output=True, text=True)
++    if r.returncode not in (0, 1):
++        return False
++    return str(pid) in r.stdout.split()
++
++
++def check_mcp(pid: int, port: int) -> int:
++    argv = argv_of(pid)
++    expected = ["-m", MCP_MODULE, "--http", "--port", str(port)]
++    # argv == [<argv0>, *expected] element-wise (true boundaries, no empties).
++    if len(argv) != len(expected) + 1:
++        return 1
++    if argv[1:] != expected:
++        return 1
++    # kernel executable path процесса == Python executable фактической
++    # конфигурации запуска (тот же интерпретатор, что и у proc_check под
++    # `uv run`). argv[0] НЕ считается признаком exe (может не совпадать).
++    if exe_of(pid) != sys.executable:
++        return 1
++    if not listens(pid, port):
++        return 1
++    return 0
++
++
++def check_opera_arg(pid: int, arg: str) -> int:
++    return 0 if arg in argv_of(pid) else 1
++
++
++def main() -> int:
++    if len(sys.argv) < 3:
++        print("usage: proc_check.py {argv PID | exe PID | mcp PID PORT | opera-arg PID ARG}")
++        return 2
++    mode, pid = sys.argv[1], int(sys.argv[2])
++    try:
++        if mode == "argv":
++            print(json.dumps(argv_of(pid)))
++            return 0
++        if mode == "exe":
++            print(json.dumps(exe_of(pid)))
++            return 0
++        if mode == "mcp":
++            return check_mcp(pid, int(sys.argv[3]))
++        if mode == "opera-arg":
++            return check_opera_arg(pid, sys.argv[3])
++    except Exception:
++        return 1
++    print("proc_check: unknown mode")
++    return 2
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+\ No newline at end of file
+diff --git a/scripts/lifecycle/opera.sh b/scripts/lifecycle/opera.sh
+new file mode 100755
+index 0000000..d515b7a
+--- /dev/null
++++ b/scripts/lifecycle/opera.sh
+@@ -0,0 +1,83 @@
++#!/usr/bin/env bash
++# Lifecycle-компонент: Opera CDP :9222 (браузерный транспорт CareerPilot).
++# Действия: up (ensure CDP), down (quit Opera), check (read-only probe).
++set -u
++cd "$(dirname "$0")/../.." || exit 1
++
++action="${1:-check}"
++# Порт CDP браузера CareerPilot; переопределяется только для изолированных тестов.
++CDP_PORT="${CAREERPILOT_CDP_PORT:-9222}"
++# Opera-бинарь CareerPilot (kernel executable path для проверки идентичности).
++# Переопределяется только для изолированных тестов (production default не меняется).
++OPERA_BIN="${CAREERPILOT_OPERA_BIN:-/Applications/Opera.app/Contents/MacOS/Opera}"
++
++cdp_alive() { curl -s -m 3 -o /dev/null "http://127.0.0.1:$CDP_PORT/json/version"; }
++
++case "$action" in
++    up)
++        if cdp_alive; then
++            echo "opera: already running with CDP"
++        else
++            uv run python scripts/ensure_opera.py || { echo "FATAL: Opera CDP not up"; exit 1; }
++        fi
++        ;;
++    down)
++        # Останавливаем только экземпляр, принадлежность которого CareerPilot
++        # достоверно подтвердила: запись-рекорд, созданный ensure_opera.py при
++        # фактическом запуске (pid + lstart + port), совпавшая по pid/времени
++        # запуска/порту/слушению CDP-порта/аргументу --remote-debugging-port.
++        # Один pid или CDP-порт доказательством НЕ являются; PID reuse ловится
++        # сравнением lstart. Пользовательский Opera не затрагивается; глобальные
++        # pkill/osascript не используются. Без подтверждения — отказ с WARN и
++        # ненулевым кодом возврата; record при отказе НЕ удаляется.
++        record="${CAREERPILOT_OPERA_RECORD:-${TMPDIR:-/tmp}/careerpilot-opera-instance}"
++        if [ ! -f "$record" ]; then
++            echo "WARN: no CareerPilot Opera instance record ($record) — refusing to stop"
++            exit 0
++        fi
++        rec_pid=$(grep '^pid=' "$record" | cut -d= -f2-)
++        rec_lstart=$(grep '^lstart=' "$record" | cut -d= -f2- | sed 's/[[:space:]]*$//')
++        rec_port=$(grep '^port=' "$record" | cut -d= -f2-)
++        if [ -z "$rec_pid" ] || [ "$rec_port" != "$CDP_PORT" ]; then
++            echo "WARN: record pid/port mismatch (pid=$rec_pid port=$rec_port vs cdp=$CDP_PORT) — refusing to stop"
++            exit 1
++        fi
++        if ! kill -0 "$rec_pid" 2>/dev/null; then
++            echo "WARN: recorded pid $rec_pid not alive — refusing to stop"
++            exit 1
++        fi
++        cur_lstart=$(ps -p "$rec_pid" -o lstart= 2>/dev/null | sed 's/[[:space:]]*$//')
++        if [ "$cur_lstart" != "$rec_lstart" ]; then
++            echo "WARN: pid $rec_pid start time mismatch (PID reused?) — refusing to stop"
++            exit 1
++        fi
++        if ! lsof -nP -t -iTCP:"$CDP_PORT" -sTCP:LISTEN 2>/dev/null | grep -qx "$rec_pid"; then
++            echo "WARN: pid $rec_pid not LISTENING on :$CDP_PORT — refusing to stop"
++            exit 1
++        fi
++        rec_exe=$(uv run python scripts/proc_check.py exe "$rec_pid" 2>/dev/null)
++        rec_exe=${rec_exe%\"}
++        rec_exe=${rec_exe#\"}
++        if [ "$rec_exe" != "$OPERA_BIN" ]; then
++            echo "WARN: pid $rec_pid executable '$rec_exe' != $OPERA_BIN — refusing to stop"
++            exit 1
++        fi
++        if ! uv run python scripts/proc_check.py opera-arg "$rec_pid" "--remote-debugging-port=$CDP_PORT" 2>/dev/null; then
++            echo "WARN: pid $rec_pid argv lacks --remote-debugging-port=$CDP_PORT — refusing to stop"
++            exit 1
++        fi
++        if kill "$rec_pid" 2>/dev/null; then
++            echo "opera: CDP instance stopped (pid $rec_pid)"
++            rm -f "$record"
++        else
++            echo "WARN: kill failed (pid $rec_pid)"
++        fi
++        ;;
++    check)
++        cdp_alive && echo "opera-cdp: UP (:${CDP_PORT})" || echo "opera-cdp: DOWN (:${CDP_PORT})"
++        ;;
++    *)
++        echo "lifecycle/opera: unknown action '$action' (up|down|check)"
++        exit 2
++        ;;
++esac
+\ No newline at end of file
+diff --git a/scripts/test_careerpilot_sh.py b/scripts/test_careerpilot_sh.py
+new file mode 100644
+index 0000000..8c5cd75
+--- /dev/null
++++ b/scripts/test_careerpilot_sh.py
+@@ -0,0 +1,989 @@
++"""Tests for scripts/careerpilot.sh (F1-fix 2026-12-17).
++
++Покрывает: синтаксис; отсутствие исполняемых ссылок на удалённые legacy MCP;
++идемпотентный start единого MCP в изолированной среде; status; port-precise
++остановку (production MCP не затрагивается); readiness-timeout при занятом
++не-MCP порте; вход *.sh в область privacy-чекера (F2 pin).
++"""
++
++import os
++import socket
++import subprocess
++import sys
++import time
++from pathlib import Path
++
++import pytest
++
++REPO = Path(__file__).resolve().parents[1]
++SCRIPT = REPO / "scripts" / "careerpilot.sh"
++CHECKER = REPO / "scripts" / "check_privacy.sh"
++
++FAKE_EMAIL = "privacy-fixture" + "sh@" + "example.org"
++
++
++def _port_free(port: int) -> bool:
++    with socket.socket() as s:
++        return s.connect_ex(("127.0.0.1", port)) != 0
++
++
++def _cdp_up() -> bool:
++    r = subprocess.run(["curl", "-s", "-m", "3", "-o", "/dev/null",
++                        "http://127.0.0.1:9222/json/version"], check=False)
++    return r.returncode == 0
++
++
++def _mcp_code(port: int) -> str:
++    r = subprocess.run(["curl", "-s", "-m", "2", "-o", "/dev/null", "-w", "%{http_code}",
++                        f"http://127.0.0.1:{port}/mcp"], capture_output=True, text=True, check=False)
++    return r.stdout.strip()
++
++
++def test_bash_syntax():
++    r = subprocess.run(["bash", "-n", str(SCRIPT)], capture_output=True, text=True)
++    assert r.returncode == 0, r.stderr
++
++
++def test_no_legacy_executable_refs():
++    text = SCRIPT.read_text(encoding="utf-8")
++    for stale in ("-m upwork_mcp.server", "linkedin-mcp/src/server.py",
++                  'pkill -f "upwork_mcp', 'pkill -f "linkedin-mcp'):
++        assert stale not in text, stale
++
++
++def test_privacy_scope_includes_sh(tmp_path):
++    """F2 pin: tracked shell-скрипты входят в область privacy-чекера."""
++    repo = tmp_path / "repo"
++    (repo / "scripts").mkdir(parents=True)
++    (repo / "scripts" / "check_privacy.sh").write_text(CHECKER.read_text(encoding="utf-8"), encoding="utf-8")
++    (repo / "scripts" / "leak.sh").write_text(f"# contact {FAKE_EMAIL}\n", encoding="utf-8")
++    for cmd in (["git", "init", "-q"],
++                ["git", "config", "user.email", "fixture@example.org"],
++                ["git", "config", "user.name", "Fixture"],
++                ["git", "add", "-A"],
++                ["git", "commit", "-qm", "init"]):
++        subprocess.run(cmd, cwd=repo, check=True, capture_output=True)
++    r = subprocess.run(["bash", str(repo / "scripts" / "check_privacy.sh")],
++                       cwd=repo, capture_output=True, text=True)
++    assert r.returncode == 1, r.stdout
++    assert "cat=email" in r.stdout and "leak.sh" in r.stdout
++    assert FAKE_EMAIL not in r.stdout  # значения не печатаются
++
++
++@pytest.mark.skipif(not _cdp_up(), reason="Opera CDP :9222 down (functional start needs it)")
++def test_start_idempotent_status_and_port_precise_stop(tmp_path):
++    env = dict(os.environ,
++               CAREERPILOT_MCP_PORT="8945",
++               CAREERPILOT_CONFIG_DIR=str(tmp_path),
++               CAREERPILOT_MCP_READINESS_TIMEOUT="40")
++    assert _port_free(8945)
++    r = subprocess.run(["bash", str(SCRIPT), "start"], capture_output=True, text=True,
++                       env=env, timeout=120)
++    assert r.returncode == 0, r.stdout + r.stderr
++    assert _mcp_code(8945) in ("200", "405", "406"), _mcp_code(8945)
++    pid1 = subprocess.run(["lsof", "-ti", "tcp:8945"], capture_output=True, text=True).stdout.split()
++
++    # повторный start не создаёт второй экземпляр
++    r2 = subprocess.run(["bash", str(SCRIPT), "start"], capture_output=True, text=True,
++                        env=env, timeout=60)
++    assert r2.returncode == 0, r2.stdout
++    assert "already running" in r2.stdout
++    pid2 = subprocess.run(["lsof", "-ti", "tcp:8945"], capture_output=True, text=True).stdout.split()
++    assert pid1 == pid2 and pid1, (pid1, pid2)
++
++    # status показывает UP на тестовом порту
++    r3 = subprocess.run(["bash", str(SCRIPT), "status"], capture_output=True, text=True,
++                        env=env, timeout=60)
++    assert "careerpilot-mcp: UP (:8945)" in r3.stdout, r3.stdout
++
++    # остановка по порту (механика cmd_stop): тестовый экземпляр вниз,
++    # production MCP :8933 продолжает работать
++    prod_before = subprocess.run(["lsof", "-ti", "tcp:8933"], capture_output=True, text=True).stdout.split()
++    subprocess.run(["kill", *pid1], check=False)
++    for _ in range(20):
++        if _port_free(8945):
++            break
++        time.sleep(0.5)
++    assert _port_free(8945)
++    prod_after = subprocess.run(["lsof", "-ti", "tcp:8933"], capture_output=True, text=True).stdout.split()
++    assert prod_before == prod_after and prod_after, (prod_before, prod_after)
++
++
++def test_readiness_timeout_when_port_not_mcp(tmp_path):
++    # Занятой не-MCP порт: слушающий сокет без HTTP-ответа (curl таймаут →
++    # код 000 → readiness не пройден); детерминированнее, чем http.server.
++    blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
++    blocker.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
++    blocker.bind(("127.0.0.1", 8946))
++    blocker.listen(1)
++    try:
++        env = dict(os.environ,
++                   CAREERPILOT_MCP_PORT="8946",
++                   CAREERPILOT_CONFIG_DIR=str(tmp_path),
++                   CAREERPILOT_MCP_READINESS_TIMEOUT="3")
++        r = subprocess.run(["bash", str(SCRIPT), "start"], capture_output=True, text=True,
++                           env=env, timeout=60)
++        assert r.returncode == 1
++        assert "readiness timeout" in r.stdout
++    finally:
++        blocker.close()
++
++
++def test_invalid_port_guard_empty_and_non_numeric():
++    """Нечисловой/внедиапазонный MCP_PORT не доходит до lsof: FATAL до действий.
++
++    Пустое значение через env недостижимо как "пустой MCP_PORT": bash `${VAR:-8933}`
++    подставляет default для пустой строки, поэтому "" эквивалентно отсутствию env
++    (проверяется отдельно: status с "" показывает :8933).
++    """
++    for bad in ("abc", "0", "70000"):
++        env = dict(os.environ, CAREERPILOT_MCP_PORT=bad)
++        r = subprocess.run(["bash", str(SCRIPT), "stop"], capture_output=True, text=True,
++                           env=env, timeout=30)
++        assert r.returncode == 1, (bad, r.stdout)
++        assert "FATAL" in r.stdout, (bad, r.stdout)
++        assert "unacceptable port specification" not in r.stdout + r.stderr, bad
++    # status с невалидным портом также FATAL (без probe/lsof)
++    env = dict(os.environ, CAREERPILOT_MCP_PORT="abc")
++    r = subprocess.run(["bash", str(SCRIPT), "status"], capture_output=True, text=True,
++                       env=env, timeout=30)
++    assert r.returncode == 1 and "FATAL" in r.stdout
++    # пустое значение env = default 8933 (read-only probe, без действий)
++    env = dict(os.environ, CAREERPILOT_MCP_PORT="")
++    r = subprocess.run(["bash", str(SCRIPT), "status"], capture_output=True, text=True,
++                       env=env, timeout=60)
++    assert r.returncode == 0 and ":8933" in r.stdout, r.stdout
++
++
++def test_default_port_8933_in_status():
++    """Без CAREERPILOT_MCP_PORT default 8933 используется (read-only probe)."""
++    env = {k: v for k, v in os.environ.items() if k != "CAREERPILOT_MCP_PORT"}
++    r = subprocess.run(["bash", str(SCRIPT), "status"], capture_output=True, text=True,
++                       env=env, timeout=60)
++    assert ":8933" in r.stdout, r.stdout
++
++
++def test_stop_refuses_non_mcp_listener():
++    """Порт занят посторонним процессом — stop отказывается killing'ать его."""
++    dummy = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
++    dummy.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
++    dummy.bind(("127.0.0.1", 8947))
++    dummy.listen(1)
++    try:
++        env = dict(os.environ, CAREERPILOT_MCP_PORT="8947")
++        r = subprocess.run(["bash", str(SCRIPT), "stop"], capture_output=True, text=True,
++                           env=env, timeout=30)
++        assert r.returncode == 0, r.stdout
++        assert "refusing to kill" in r.stdout, r.stdout
++        # посторонний слушатель жив
++        with socket.create_connection(("127.0.0.1", 8947), timeout=2):
++            pass
++    finally:
++        dummy.close()
++
++
++@pytest.mark.skipif(not _cdp_up(), reason="Opera CDP :9222 down (functional start needs it)")
++def test_stop_stops_only_confirmed_unified_mcp(tmp_path):
++    """start+stop на изолированном порту: останавливается только подтверждённый MCP."""
++    env = dict(os.environ,
++               CAREERPILOT_MCP_PORT="8948",
++               CAREERPILOT_CONFIG_DIR=str(tmp_path),
++               CAREERPILOT_MCP_READINESS_TIMEOUT="40")
++    r = subprocess.run(["bash", str(SCRIPT), "start"], capture_output=True, text=True,
++                       env=env, timeout=120)
++    assert r.returncode == 0, r.stdout
++    assert _mcp_code(8948) in ("200", "405", "406")
++    prod_before = subprocess.run(["lsof", "-ti", "tcp:8933"], capture_output=True, text=True).stdout.split()
++    r2 = subprocess.run(["bash", str(SCRIPT), "stop"], capture_output=True, text=True,
++                        env=env, timeout=60)
++    assert r2.returncode == 0, r2.stdout
++    assert "stopped" in r2.stdout, r2.stdout
++    for _ in range(20):
++        if _port_free(8948):
++            break
++        time.sleep(0.5)
++    assert _port_free(8948)
++    prod_after = subprocess.run(["lsof", "-ti", "tcp:8933"], capture_output=True, text=True).stdout.split()
++    assert prod_before == prod_after and prod_after, (prod_before, prod_after)
++    # ни дочерний MCP, ни родитель uv не остаются после точечной остановки
++    left = subprocess.run(["pgrep", "-f", "careerpilot_mcp.server --http --port 8948"],
++                          capture_output=True, text=True).stdout.split()
++    assert left == [], left
++
++
++# ---------- Opera ownership record ----------
++
++LISTENER_SRC = (
++    "import os, socket, time\n"
++    "s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)\n"
++    "s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\n"
++    "s.bind(('127.0.0.1', int(os.environ['CP_LISTEN_PORT'])))\n"
++    "s.listen(5)\n"
++    "time.sleep(300)\n"
++)
++OPERA_SH = REPO / "scripts" / "lifecycle" / "opera.sh"
++
++
++def _spawn_listener(tmp_path: Path, port: int, extra_args=()):
++    script = tmp_path / "listener.py"
++    script.write_text(LISTENER_SRC, encoding="utf-8")
++    env = dict(os.environ, CP_LISTEN_PORT=str(port))
++    return subprocess.Popen([sys.executable, str(script), *extra_args], env=env,
++                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
++
++
++def _lstart(pid: int) -> str:
++    return subprocess.run(["ps", "-p", str(pid), "-o", "lstart="],
++                          capture_output=True, text=True).stdout.strip()
++
++
++def _write_record(path: Path, pid: int, port: int, lstart: str | None = None):
++    path.write_text(
++        f"pid={pid}\nlstart={lstart if lstart is not None else _lstart(pid)}\n"
++        f"port={port}\nlaunched_at=test\n",
++        encoding="utf-8",
++    )
++
++
++def _opera_down(port: int, record: Path, extra_env: dict | None = None):
++    env = dict(os.environ,
++               CAREERPILOT_CDP_PORT=str(port),
++               CAREERPILOT_OPERA_RECORD=str(record))
++    if extra_env:
++        env.update(extra_env)
++    return subprocess.run(["bash", str(OPERA_SH), "down"], capture_output=True, text=True,
++                          env=env, timeout=60)
++
++
++def test_opera_down_no_record_refuses(tmp_path):
++    rec = tmp_path / "absent-record"
++    listener = _spawn_listener(tmp_path, 8953, ["--remote-debugging-port=8953"])
++    try:
++        r = _opera_down(8953, rec)
++        assert r.returncode == 0 and "refusing to stop" in r.stdout, r.stdout
++        assert listener.poll() is None
++    finally:
++        listener.terminate()
++        listener.wait(timeout=10)
++
++
++def test_opera_down_stops_confirmed_instance(tmp_path):
++    rec = tmp_path / "record"
++    listener = _spawn_listener(tmp_path, 8953, ["--remote-debugging-port=8953"])
++    try:
++        time.sleep(0.7)
++        _write_record(rec, listener.pid, 8953)
++        # изолированный тест: " Opera-бинарь" = тестовый интерпретатор
++        r = _opera_down(8953, rec, {"CAREERPILOT_OPERA_BIN": sys.executable})
++        assert r.returncode == 0 and "stopped" in r.stdout, r.stdout
++        for _ in range(20):
++            if _port_free(8953):
++                break
++            time.sleep(0.5)
++        assert _port_free(8953)
++        assert not rec.exists(), "record должен удаляться после остановки"
++    finally:
++        listener.terminate()
++        listener.wait(timeout=10)
++
++
++def test_opera_down_record_pid_mismatch_refuses(tmp_path):
++    rec = tmp_path / "record"
++    listener = _spawn_listener(tmp_path, 8953, ["--remote-debugging-port=8953"])
++    try:
++        time.sleep(0.7)
++        # record указывает на другой (живой) pid — не на listener
++        _write_record(rec, os.getpid(), 8953)
++        r = _opera_down(8953, rec)
++        assert r.returncode == 1 and "refusing to stop" in r.stdout, r.stdout
++        assert listener.poll() is None
++    finally:
++        listener.terminate()
++        listener.wait(timeout=10)
++
++
++def test_opera_down_stale_record_pid_reuse_refuses(tmp_path):
++    rec = tmp_path / "record"
++    listener = _spawn_listener(tmp_path, 8953, ["--remote-debugging-port=8953"])
++    try:
++        time.sleep(0.7)
++        # record с pid pytest-процесса, но чужим временем запуска (PID reuse)
++        _write_record(rec, os.getpid(), 8953, lstart="Wed Dec 31 23:59:59 1997")
++        r = _opera_down(8953, rec)
++        assert r.returncode == 1 and "start time mismatch" in r.stdout, r.stdout
++        assert listener.poll() is None
++    finally:
++        listener.terminate()
++        listener.wait(timeout=10)
++
++
++def test_opera_down_record_port_mismatch_refuses(tmp_path):
++    rec = tmp_path / "record"
++    listener = _spawn_listener(tmp_path, 8953, ["--remote-debugging-port=8953"])
++    try:
++        time.sleep(0.7)
++        _write_record(rec, listener.pid, 9999)
++        r = _opera_down(8953, rec)
++        assert r.returncode == 1 and "refusing to stop" in r.stdout, r.stdout
++        assert listener.poll() is None
++    finally:
++        listener.terminate()
++        listener.wait(timeout=10)
++
++
++# ---------- MCP argv identification ----------
++
++def test_mcp_stop_refuses_substring_arg(tmp_path):
++    """Подстрока модуля внутри аргумента — не совпадение элемента: отказ."""
++    listener = _spawn_listener(tmp_path, 8954, ["not-careerpilot_mcp.server"])
++    try:
++        time.sleep(0.7)
++        env = dict(os.environ, CAREERPILOT_MCP_PORT="8954")
++        r = subprocess.run(["bash", str(SCRIPT), "stop"], capture_output=True, text=True,
++                           env=env, timeout=30)
++        assert r.returncode == 0 and "refusing to kill" in r.stdout, r.stdout
++        assert listener.poll() is None
++    finally:
++        listener.terminate()
++        listener.wait(timeout=10)
++
++
++def test_mcp_stop_refuses_args_with_spaces(tmp_path):
++    listener = _spawn_listener(tmp_path, 8954, ["a b c", "career pilot mcp server"])
++    try:
++        time.sleep(0.7)
++        env = dict(os.environ, CAREERPILOT_MCP_PORT="8954")
++        r = subprocess.run(["bash", str(SCRIPT), "stop"], capture_output=True, text=True,
++                           env=env, timeout=30)
++        assert r.returncode == 0 and "refusing to kill" in r.stdout, r.stdout
++        assert listener.poll() is None
++    finally:
++        listener.terminate()
++        listener.wait(timeout=10)
++
++
++def test_mcp_stop_refuses_wrong_arg_order(tmp_path):
++    """Реальный MCP с переставленными аргументами: структура не совпадает — отказ."""
++    proc = subprocess.Popen(
++        [sys.executable, "-m", "careerpilot_mcp.server", "--port", "8955", "--http"],
++        env=dict(os.environ, CAREERPILOT_CONFIG_DIR=str(tmp_path)),
++        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
++    try:
++        for _ in range(40):
++            if _mcp_code(8955) in ("200", "405", "406"):
++                break
++            time.sleep(0.5)
++        env = dict(os.environ, CAREERPILOT_MCP_PORT="8955")
++        r = subprocess.run(["bash", str(SCRIPT), "stop"], capture_output=True, text=True,
++                           env=env, timeout=30)
++        assert r.returncode == 0 and "refusing to kill" in r.stdout, r.stdout
++        assert proc.poll() is None, "чужой порядок аргументов — процесс не трогаем"
++    finally:
++        proc.terminate()
++        proc.wait(timeout=10)
++
++
++LIFECYCLE = REPO / "scripts" / "lifecycle.sh"
++LIFECYCLE_CONF = REPO / "scripts" / "lifecycle.conf"
++
++
++def test_careerpilot_sh_has_no_external_app_refs():
++    """Управление MCP не зашивает Opera/Hermes/другие внешние приложения."""
++    text = SCRIPT.read_text(encoding="utf-8")
++    for token in ("osascript", "ensure_opera", "hermes cron", "pgrep -x Opera",
++                  "CAREERPILOT_SKIP_OPERA", "CAREERPILOT_SKIP_CRON"):
++        assert token not in text, token
++
++
++def test_lifecycle_conf_and_components_exist():
++    conf = LIFECYCLE_CONF.read_text(encoding="utf-8")
++    assert "COMPONENTS=" in conf
++    assert "JOB_ID" not in conf  # специфичная конфигурация — в cron.conf
++    cron_conf = (REPO / "scripts" / "lifecycle" / "cron.conf").read_text(encoding="utf-8")
++    assert "JOB_ID=" in cron_conf
++    for name in ("opera", "cron"):
++        comp = REPO / "scripts" / "lifecycle" / f"{name}.sh"
++        assert comp.exists(), comp
++        r = subprocess.run(["bash", "-n", str(comp)], capture_output=True, text=True)
++        assert r.returncode == 0, r.stderr
++
++
++def test_lifecycle_status_is_readonly():
++    """lifecycle.sh status — read-only проверки компонентов (probe/list)."""
++    r = subprocess.run(["bash", str(LIFECYCLE), "status"], capture_output=True, text=True,
++                       timeout=60)
++    assert r.returncode == 0, r.stdout
++    assert "opera-cdp:" in r.stdout and "90a786702564" in r.stdout
++
++
++def test_lifecycle_unknown_component_rc1():
++    r = subprocess.run(["bash", str(LIFECYCLE), "status", "nosuchcomponent"],
++                       capture_output=True, text=True, timeout=30)
++    assert r.returncode == 1
++    assert "not found" in r.stdout
++
++
++# ---------- proc_check parser / TOCTOU / record atomicity ----------
++
++import importlib.util
++
++
++def _load_module(name: str, path: Path):
++    spec = importlib.util.spec_from_file_location(name, path)
++    assert spec is not None and spec.loader is not None
++    mod = importlib.util.module_from_spec(spec)
++    spec.loader.exec_module(mod)
++    return mod
++
++
++PROC_CHECK = _load_module("proc_check_mod", REPO / "scripts" / "proc_check.py")
++
++
++def _buf(argc: int, exe: str, args: list[str], padding: int = 0) -> bytes:
++    data = argc.to_bytes(4, "little") + exe.encode() + b"\0"
++    data += b"\0" * padding
++    for a in args:
++        data += a.encode() + b"\0"
++    return data
++
++
++def test_parse_procargs2_preserves_empty_args():
++    b = _buf(4, "/x/python", ["/x/python", "-c", "", "tail"], padding=4)
++    exe, args = PROC_CHECK.parse_procargs2(b)
++    assert exe == "/x/python"
++    assert args == ["/x/python", "-c", "", "tail"]
++
++
++def test_parse_procargs2_empty_arg_first_argv_position():
++    b = _buf(3, "/x/py", ["/x/py", "", "z"], padding=0)
++    exe, args = PROC_CHECK.parse_procargs2(b)
++    assert exe == "/x/py"
++    assert args == ["/x/py", "", "z"]
++
++
++def test_parse_procargs2_exe_is_kernel_path_not_argv0():
++    """exe-поле = реальный исполняемый файл (kernel), а не argv[0]."""
++    b = _buf(2, "/real/python", ["/spoofed/argv0", "-c"])
++    exe, args = PROC_CHECK.parse_procargs2(b)
++    assert exe == "/real/python"
++    assert args[0] == "/spoofed/argv0"
++
++
++def test_proc_check_exe_mode_real_process():
++    r = subprocess.run([sys.executable, str(REPO / "scripts" / "proc_check.py"),
++                        "exe", str(os.getpid())], capture_output=True, text=True, timeout=30)
++    assert r.returncode == 0
++    import json as _json
++    assert _json.loads(r.stdout) == sys.executable
++
++
++def test_parse_procargs2_truncated_raises():
++    b = _buf(3, "/x/py", ["/x/py", "-c"])[:-1]  # убран завершающий NUL
++    with pytest.raises(ValueError):
++        PROC_CHECK.parse_procargs2(b)
++
++
++def test_parse_procargs2_bad_argc_raises():
++    with pytest.raises(ValueError):
++        PROC_CHECK.parse_procargs2(_buf(0, "/x", []))
++    with pytest.raises(ValueError):
++        PROC_CHECK.parse_procargs2(b"\x01\x00\x00\x00")  # argc=1 без строк
++
++
++def test_argv_of_real_process_empty_arg():
++    proc = subprocess.Popen(
++        [sys.executable, "-c", "import time; time.sleep(30)", "", "x"],
++        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
++    try:
++        time.sleep(0.5)
++        argv = PROC_CHECK.argv_of(proc.pid)
++        assert "" in argv and argv[-1] == "x"
++    finally:
++        proc.terminate()
++        proc.wait(timeout=10)
++
++
++def test_check_mcp_rejects_empty_arg(monkeypatch):
++    base = [sys.executable, "-m", "careerpilot_mcp.server", "--http", "--port", "8956"]
++    monkeypatch.setattr(PROC_CHECK, "exe_of", lambda pid: sys.executable)
++    monkeypatch.setattr(PROC_CHECK, "argv_of", lambda pid: base + [""])
++    monkeypatch.setattr(PROC_CHECK, "listens", lambda pid, port: True)
++    assert PROC_CHECK.check_mcp(1, 8956) == 1, "empty trailing arg must fail identification"
++    monkeypatch.setattr(PROC_CHECK, "argv_of", lambda pid: [sys.executable, "", *base[1:]])
++    assert PROC_CHECK.check_mcp(1, 8956) == 1
++    monkeypatch.setattr(PROC_CHECK, "argv_of", lambda pid: list(base))
++    assert PROC_CHECK.check_mcp(1, 8956) == 0
++
++
++def test_check_mcp_wrong_exe_rejected(monkeypatch):
++    """Поддельный argv, но чужой kernel executable path → идентификация отклонена."""
++    base = [sys.executable, "-m", "careerpilot_mcp.server", "--http", "--port", "8956"]
++    monkeypatch.setattr(PROC_CHECK, "argv_of", lambda pid: list(base))
++    monkeypatch.setattr(PROC_CHECK, "listens", lambda pid, port: True)
++    monkeypatch.setattr(PROC_CHECK, "exe_of", lambda pid: "/some/other/python")
++    assert PROC_CHECK.check_mcp(1, 8956) == 1
++    monkeypatch.setattr(PROC_CHECK, "exe_of", lambda pid: sys.executable)
++    assert PROC_CHECK.check_mcp(1, 8956) == 0
++
++
++def test_listens_ignores_established_connection():
++    """TCP ESTABLISHED не определяется как LISTEN (владение портом)."""
++    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
++    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
++    server.bind(("127.0.0.1", 0))
++    server.listen(1)
++    port = server.getsockname()[1]
++    client = socket.create_connection(server.getsockname(), timeout=5)
++    try:
++        assert PROC_CHECK.listens(os.getpid(), port) is True
++        child = subprocess.Popen(
++            [sys.executable, "-c",
++             "import socket, time; s = socket.create_connection(('127.0.0.1', %d)); time.sleep(30)" % port],
++            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
++        try:
++            time.sleep(0.7)
++            assert PROC_CHECK.listens(child.pid, port) is False, \
++                "ESTABLISHED-клиент не должен считаться владельцем порта"
++        finally:
++            child.terminate()
++            child.wait(timeout=10)
++    finally:
++        client.close()
++        server.close()
++
++
++def test_ensure_opera_no_global_kill():
++    text = (REPO / "scripts" / "ensure_opera.py").read_text(encoding="utf-8")
++    assert "pkill -x Opera" not in text
++    assert "osascript -e" not in text
++    assert "pgrep -x Opera" not in text
++
++
++def test_restart_opera_no_launch_when_cdp_alive(monkeypatch, tmp_path):
++    ensure, rec = _load_ensure(monkeypatch, tmp_path)
++    monkeypatch.setattr(ensure, "cdp_alive", lambda timeout=3: True)
++
++    def boom(*a, **k):
++        raise AssertionError("Popen must not be called when CDP is alive")
++
++    monkeypatch.setattr(ensure.subprocess, "Popen", boom)
++    assert ensure.restart_opera() is True
++    assert not rec.exists()
++
++
++def test_restart_opera_dead_cdp_launches_own_without_record(monkeypatch, tmp_path):
++    ensure, rec = _load_ensure(monkeypatch, tmp_path)
++    monkeypatch.setattr(ensure, "cdp_alive", lambda timeout=3: False)
++    calls = []
++
++    class FakePopen:
++        pid = 999999
++
++    def fake_popen(*a, **k):
++        calls.append(a)
++        return FakePopen()
++
++    monkeypatch.setattr(ensure.subprocess, "Popen", fake_popen)
++    assert ensure.restart_opera(wait=0) is False
++    assert len(calls) == 1, "собственный экземпляр запущен один раз"
++    assert not rec.exists(), "при недоказуемом ownership record не создаётся"
++
++
++def test_down_refuses_wrong_exe_with_flag_and_listen(tmp_path):
++    """Opera-профиль не наш: PID и CDP-флаг верны, executable path чужой."""
++    foreign = _spawn_listener(tmp_path, 8953, ["--remote-debugging-port=8953"])
++    rec = tmp_path / "record"
++    _write_record(rec, foreign.pid, 8953)
++    try:
++        r = _opera_down(8953, rec)
++        assert r.returncode == 1 and "refusing to stop" in r.stdout, r.stdout
++        assert "executable" in r.stdout, r.stdout
++        assert foreign.poll() is None, "чужой executable не должен останавливаться"
++    finally:
++        foreign.terminate()
++        foreign.wait(timeout=10)
++
++
++def test_down_refuses_when_executable_changed_after_record(tmp_path):
++    """Record создан, когда kernel exe процесса совпадал с ожидаемым OPERA_BIN;
++    затем ожидаемый exe больше не совпадает (controlled-подмена результата
++    проверки kernel executable: PID, lstart, LISTEN и CDP-аргумент прежние).
++    down обязан отказать с ненулевым rc, не завершая процесс и не удаляя record.
++    Реальная смена executable живого процесса недостижима изолированно, поэтому
++    подменяется ОЖИДАЕМОЕ значение exe-пути; поведение проверяется end-to-end
++    через реальный opera.sh down, а не через отдельную функцию проверки."""
++    foreign = _spawn_listener(tmp_path, 8953, ["--remote-debugging-port=8953"])
++    rec = tmp_path / "record"
++    try:
++        time.sleep(0.7)
++        # предусловие: на момент создания record exe процесса == ожидаемый путь
++        assert PROC_CHECK.exe_of(foreign.pid) == sys.executable
++        _write_record(rec, foreign.pid, 8953)
++        # controlled-подмена: ожидаемый exe после создания record больше не совпадает
++        r = _opera_down(8953, rec,
++                        {"CAREERPILOT_OPERA_BIN": "/Applications/Opera.app/Contents/MacOS/Opera"})
++        assert r.returncode != 0, f"отказ должен быть ненулевым rc: {r.stdout}"
++        assert "executable" in r.stdout and "refusing to stop" in r.stdout, r.stdout
++        # отказ произошёл на exe-шаге: более ранние проверки пройдены
++        for earlier in ("record pid/port mismatch", "not alive", "start time mismatch",
++                        "not LISTENING"):
++            assert earlier not in r.stdout, (earlier, r.stdout)
++        assert foreign.poll() is None, "процесс не должен завершаться"
++        assert rec.exists(), "record не должен удаляться при отказе"
++    finally:
++        foreign.terminate()
++        foreign.wait(timeout=10)
++
++
++def test_stop_rechecks_identity_before_kill():
++    sh = SCRIPT.read_text(encoding="utf-8")
++    i_check = sh.index("proc_check.py mcp")
++    i_kill = sh.index('kill "$pid"', i_check)
++    assert i_check < i_kill
++    op = OPERA_SH.read_text(encoding="utf-8")
++    i_argv = op.index("proc_check.py opera-arg")
++    i_kill2 = op.index('kill "$rec_pid"', i_argv)
++    assert i_argv < i_kill2
++
++
++def _load_ensure(monkeypatch, tmp_path):
++    ensure = _load_module("ensure_opera_mod", REPO / "scripts" / "ensure_opera.py")
++    rec = tmp_path / "record"
++    monkeypatch.setattr(ensure, "RECORD_PATH", str(rec))
++    # по умолчанию: единственный listener == наш pid, процесс похож на CDP Opera
++    monkeypatch.setattr(ensure, "_cdp_listener_pids", lambda port=9222: [os.getpid()])
++    monkeypatch.setattr(ensure, "_process_looks_like_cdp_opera", lambda pid, port=9222: True)
++    return ensure, rec
++
++
++def test_record_written_when_ownership_linked(tmp_path, monkeypatch):
++    ensure, rec = _load_ensure(monkeypatch, tmp_path)
++    ensure._record_instance(os.getpid())
++    assert rec.exists()
++    assert rec.read_text(encoding="utf-8").startswith(f"pid={os.getpid()}")
++
++
++def test_record_not_written_foreign_listener(tmp_path, monkeypatch, capsys):
++    """Пользовательский Opera уже слушает CDP: чужой экземпляр не присваиваем."""
++    ensure, rec = _load_ensure(monkeypatch, tmp_path)
++    monkeypatch.setattr(ensure, "_cdp_listener_pids", lambda port=9222: [999999])
++    ensure._record_instance(os.getpid())
++    assert not rec.exists()
++    assert "not proven" in capsys.readouterr().out
++
++
++def test_record_not_written_multiple_listeners(tmp_path, monkeypatch, capsys):
++    ensure, rec = _load_ensure(monkeypatch, tmp_path)
++    monkeypatch.setattr(ensure, "_cdp_listener_pids",
++                        lambda port=9222: [os.getpid(), 999998])
++    ensure._record_instance(os.getpid())
++    assert not rec.exists()
++    assert "not proven" in capsys.readouterr().out
++
++
++def test_record_not_written_process_not_opera(tmp_path, monkeypatch, capsys):
++    ensure, rec = _load_ensure(monkeypatch, tmp_path)
++    monkeypatch.setattr(ensure, "_process_looks_like_cdp_opera", lambda pid, port=9222: False)
++    ensure._record_instance(os.getpid())
++    assert not rec.exists()
++    assert "not proven" in capsys.readouterr().out
++
++
++def test_record_parallel_launches_only_true_owner(tmp_path, monkeypatch, capsys):
++    ensure, rec = _load_ensure(monkeypatch, tmp_path)
++    monkeypatch.setattr(ensure, "_cdp_listener_pids", lambda port=9222: [111])
++    ensure._record_instance(222)   # параллельный запуск: не owner
++    assert not rec.exists()
++    ensure._record_instance(111)   # фактический listener/owner
++    assert rec.exists()
++    assert rec.read_text(encoding="utf-8").startswith("pid=111")
++
++
++def test_down_forbidden_when_ownership_unproven(tmp_path, monkeypatch, capsys):
++    """Невозможно доказать ownership → record нет → down остановку запрещает."""
++    ensure, rec = _load_ensure(monkeypatch, tmp_path)
++    monkeypatch.setattr(ensure, "_cdp_listener_pids", lambda port=9222: [999999])
++    ensure._record_instance(os.getpid())
++    assert not rec.exists()
++    r = _opera_down(8953, rec)
++    assert r.returncode == 0 and "refusing to stop" in r.stdout, r.stdout
++
++
++def test_looks_like_cdp_opera_checks_executable_not_argv0():
++    """Подделка argv[0] на путь Opera НЕ проходит проверку исполняемого файла."""
++    ensure = _load_module("ensure_opera_mod2", REPO / "scripts" / "ensure_opera.py")
++    spoof = subprocess.Popen(
++        [sys.executable, "-c",
++         "import os, sys; os.execv(sys.executable, ['/Applications/Opera.app/"
++         "Contents/MacOS/Opera', '-c', 'import time; time.sleep(30)'])"],
++        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
++    try:
++        time.sleep(0.5)
++        assert ensure._process_looks_like_cdp_opera(spoof.pid, port=9222) is False
++    finally:
++        spoof.terminate()
++        spoof.wait(timeout=10)
++
++
++def test_record_not_written_for_spoofed_argv0(tmp_path, monkeypatch, capsys):
++    """Listener с подделанным argv[0]: record не создаётся (реальная проверка)."""
++    ensure = _load_module("ensure_opera_mod3", REPO / "scripts" / "ensure_opera.py")
++    rec = tmp_path / "record"
++    monkeypatch.setattr(ensure, "RECORD_PATH", str(rec))
++    spoof = subprocess.Popen(
++        [sys.executable, "-c",
++         "import os, sys; os.execv(sys.executable, ['/Applications/Opera.app/"
++         "Contents/MacOS/Opera', '-c', 'import time; time.sleep(30)', "
++         "'--remote-debugging-port=9222'])"],
++        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
++    try:
++        time.sleep(0.5)
++        monkeypatch.setattr(ensure, "_cdp_listener_pids", lambda port=9222: [spoof.pid])
++        ensure._record_instance(spoof.pid)
++        assert not rec.exists()
++        assert "not proven" in capsys.readouterr().out
++    finally:
++        spoof.terminate()
++        spoof.wait(timeout=10)
++
++
++def test_down_refuses_when_port_moved_after_record(tmp_path):
++    """Порт перешёл к другому процессу после создания record → down отказывает."""
++    listener = _spawn_listener(tmp_path, 8953, ["--remote-debugging-port=8953"])
++    rec = tmp_path / "record"
++    _write_record(rec, listener.pid, 8953)
++    listener.terminate()
++    listener.wait(timeout=10)
++    other = _spawn_listener(tmp_path, 8953, ["--remote-debugging-port=8953"])
++    try:
++        r = _opera_down(8953, rec)
++        assert r.returncode == 1 and "refusing to stop" in r.stdout, r.stdout
++        assert other.poll() is None
++    finally:
++        other.terminate()
++        other.wait(timeout=10)
++
++
++def test_record_atomic_write_multiprocess(tmp_path):
++    """Независимые subprocess одновременно пишут record: файл целостен, один pid."""
++    rec = tmp_path / "record"
++    env = dict(os.environ, CAREERPILOT_OPERA_RECORD=str(rec))
++    snippet = (
++        "import importlib.util, os\n"
++        f"spec = importlib.util.spec_from_file_location('eo', {str(REPO / 'scripts' / 'ensure_opera.py')!r})\n"
++        "eo = importlib.util.module_from_spec(spec)\n"
++        "spec.loader.exec_module(eo)\n"
++        "eo._cdp_listener_pids = lambda port=9222: [os.getpid()]\n"
++        "eo._process_looks_like_cdp_opera = lambda pid, port=9222: True\n"
++        "eo._record_instance(os.getpid())\n"
++    )
++    procs = [subprocess.Popen([sys.executable, "-c", snippet], env=env,
++                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
++             for _ in range(4)]
++    for p in procs:
++        p.wait(timeout=120)
++    assert all(p.returncode == 0 for p in procs)
++    text = rec.read_text(encoding="utf-8")
++    assert text.count("pid=") == 1
++    assert text.startswith("pid=")
++    assert not list(tmp_path.glob(".careerpilot-opera-instance.*"))
++
++
++def test_down_refuses_when_record_pid_alive_but_not_listening(tmp_path):
++    """Смена владельца: record pid жив, но порт слушает ДРУГОЙ процесс → отказ."""
++    sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"],
++                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
++    other = _spawn_listener(tmp_path, 8953, ["--remote-debugging-port=8953"])
++    rec = tmp_path / "record"
++    _write_record(rec, sleeper.pid, 8953)
++    try:
++        r = _opera_down(8953, rec)
++        assert r.returncode == 1 and "refusing to stop" in r.stdout, r.stdout
++        assert "not LISTENING" in r.stdout, r.stdout
++        assert sleeper.poll() is None, "record pid не должен останавливаться"
++        assert other.poll() is None, "новый владелец порта не должен останавливаться"
++    finally:
++        sleeper.terminate()
++        sleeper.wait(timeout=10)
++        other.terminate()
++        other.wait(timeout=10)
++
++
++def test_down_refuses_when_recipient_listens_without_cdp_flag(tmp_path):
++    """Чужой процесс занял порт и слушает его, но без CDP-флага → отказ."""
++    foreign = _spawn_listener(tmp_path, 8953, ["--some-other-flag"])
++    rec = tmp_path / "record"
++    _write_record(rec, foreign.pid, 8953)
++    try:
++        # override exe-пути: цепочка доходит до argv-шага (отказ по отсутствию CDP-флага)
++        r = _opera_down(8953, rec, {"CAREERPILOT_OPERA_BIN": sys.executable})
++        assert r.returncode == 1 and "refusing to stop" in r.stdout, r.stdout
++        assert "argv lacks" in r.stdout, r.stdout
++        assert foreign.poll() is None, "чужой процесс не должен останавливаться"
++    finally:
++        foreign.terminate()
++        foreign.wait(timeout=10)
++
++
++def test_record_atomic_write_and_perms(tmp_path, monkeypatch):
++    ensure, rec = _load_ensure(monkeypatch, tmp_path)
++    ensure._record_instance(os.getpid())
++    assert rec.exists()
++    assert oct(rec.stat().st_mode & 0o777) == "0o600"
++    assert rec.read_text().startswith(f"pid={os.getpid()}")
++    assert not list(tmp_path.glob(".careerpilot-opera-instance.*")), "temp must be cleaned"
++
++
++def test_record_temp_cleanup_on_error(tmp_path, monkeypatch):
++    ensure, rec = _load_ensure(monkeypatch, tmp_path)
++
++    def boom(*a, **k):
++        raise OSError("replace failed")
++
++    monkeypatch.setattr(ensure.os, "replace", boom)
++    with pytest.raises(OSError):
++        ensure._record_instance(os.getpid())
++    assert not rec.exists()
++    assert not list(tmp_path.glob(".careerpilot-opera-instance.*"))
++
++
++def test_record_parallel_writes(tmp_path, monkeypatch):
++    ensure, rec = _load_ensure(monkeypatch, tmp_path)
++    import threading
++
++    def worker():
++        for _ in range(5):
++            ensure._record_instance(os.getpid())
++
++    threads = [threading.Thread(target=worker) for _ in range(4)]
++    for t in threads:
++        t.start()
++    for t in threads:
++        t.join()
++    text = rec.read_text(encoding="utf-8")
++    assert text.count("pid=") == 1
++    assert text.startswith(f"pid={os.getpid()}")
++    assert not list(tmp_path.glob(".careerpilot-opera-instance.*"))
++
++
++def test_stop_refuses_wrong_module_listener():
++    """Чужой listener с другими аргументами модуля — stop отказывается, процесс жив."""
++    proc = subprocess.Popen([sys.executable, "-m", "http.server", "8949"],
++                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
++    try:
++        time.sleep(1.0)
++        env = dict(os.environ, CAREERPILOT_MCP_PORT="8949")
++        r = subprocess.run(["bash", str(SCRIPT), "stop"], capture_output=True, text=True,
++                           env=env, timeout=30)
++        assert r.returncode == 0, r.stdout
++        assert "refusing to kill" in r.stdout, r.stdout
++        assert proc.poll() is None, "чужой процесс не должен останавливаться"
++    finally:
++        proc.terminate()
++        proc.wait(timeout=10)
++
++
++def test_lifecycle_unknown_action_rc2():
++    r = subprocess.run(["bash", str(LIFECYCLE), "bogus"], capture_output=True, text=True,
++                       timeout=30)
++    assert r.returncode == 2
++    assert "unknown action" in r.stdout
++
++
++def test_lifecycle_invalid_component_name():
++    for bad in ("../opera", "a b", "Opera", "cron.conf"):
++        r = subprocess.run(["bash", str(LIFECYCLE), "status", bad],
++                           capture_output=True, text=True, timeout=30)
++        assert r.returncode == 1, (bad, r.stdout)
++        assert "invalid component name" in r.stdout, (bad, r.stdout)
++
++
++def test_lifecycle_component_error_rc_nonzero(tmp_path):
++    """Ошибка любого компонента отражается в итоговом ненулевом rc."""
++    repo = tmp_path / "repo2"
++    (repo / "scripts" / "lifecycle").mkdir(parents=True)
++    (repo / "scripts" / "lifecycle.sh").write_text(LIFECYCLE.read_text(encoding="utf-8"), encoding="utf-8")
++    (repo / "scripts" / "lifecycle.conf").write_text('COMPONENTS="bad"\n', encoding="utf-8")
++    (repo / "scripts" / "lifecycle" / "bad.sh").write_text("#!/usr/bin/env bash\nexit 1\n", encoding="utf-8")
++    r = subprocess.run(["bash", str(repo / "scripts" / "lifecycle.sh"), "status"],
++                       capture_output=True, text=True, timeout=30)
++    assert r.returncode == 1, r.stdout
++
++
++def test_lifecycle_status_readonly_no_side_effects():
++    """status не изменяет состояние внешних сервисов (cron/CDP до и после)."""
++    def snap():
++        cron = subprocess.run(["hermes", "cron", "list"], capture_output=True, text=True).stdout
++        cdp = subprocess.run(["curl", "-s", "-m", "3", "-o", "/dev/null", "-w", "%{http_code}",
++                              "http://127.0.0.1:9222/json/version"],
++                             capture_output=True, text=True).stdout
++        return cron, cdp
++    before = snap()
++    r = subprocess.run(["bash", str(LIFECYCLE), "status"], capture_output=True, text=True, timeout=60)
++    assert r.returncode == 0, r.stdout
++    assert before == snap()
++
++
++def test_opera_no_global_pkill_and_ownership_check():
++    text = (REPO / "scripts" / "lifecycle" / "opera.sh").read_text(encoding="utf-8")
++    # исполняемые формы глобального завершения отсутствуют (упоминания в
++    # комментариях допустимы)
++    assert "pkill -x Opera" not in text
++    assert "osascript -e" not in text
++    assert "--remote-debugging-port=" in text and "refusing to stop" in text
++
++
++def test_opera_down_refuses_unknown_owner():
++    """down на тестовом порту с посторонним слушателем: отказ, слушатель жив."""
++    dummy = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
++    dummy.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
++    dummy.bind(("127.0.0.1", 8952))
++    dummy.listen(1)
++    try:
++        env = dict(os.environ, CAREERPILOT_CDP_PORT="8952")
++        r = subprocess.run(["bash", str(REPO / "scripts" / "lifecycle" / "opera.sh"), "down"],
++                           capture_output=True, text=True, env=env, timeout=30)
++        assert r.returncode == 0, r.stdout
++        assert "refusing to stop" in r.stdout, r.stdout
++        with socket.create_connection(("127.0.0.1", 8952), timeout=2):
++            pass
++    finally:
++        dummy.close()
++
++
++def _fake_hermes(tmp_path: Path, rc: int) -> dict:
++    bin_dir = tmp_path / "bin"
++    bin_dir.mkdir(parents=True, exist_ok=True)
++    stub = bin_dir / "hermes"
++    stub.write_text("#!/usr/bin/env bash\nexit %d\n" % rc, encoding="utf-8")
++    stub.chmod(0o755)
++    return dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}")
++
++
++def test_cron_component_error_rc_nonzero(tmp_path):
++    """Ошибки resume/pause — ненулевой rc и никаких сообщений об успехе."""
++    cron_sh = REPO / "scripts" / "lifecycle" / "cron.sh"
++    env = _fake_hermes(tmp_path, 1)
++    r_up = subprocess.run(["bash", str(cron_sh), "up"], capture_output=True, text=True,
++                          env=env, timeout=30)
++    assert r_up.returncode == 1, r_up.stdout
++    assert "90a786702564 resumed" not in r_up.stdout
++    r_down = subprocess.run(["bash", str(cron_sh), "down"], capture_output=True, text=True,
++                            env=env, timeout=30)
++    assert r_down.returncode == 1, r_down.stdout
++    assert "90a786702564 paused" not in r_down.stdout
++    # успешный путь (fake hermes rc=0) — rc 0 и сообщение
++    env_ok = _fake_hermes(tmp_path / "ok", 0)
++    r_ok = subprocess.run(["bash", str(cron_sh), "up"], capture_output=True, text=True,
++                          env=env_ok, timeout=30)
++    assert r_ok.returncode == 0 and "resumed" in r_ok.stdout
++
++
++def test_no_app_specifics_in_orchestrator_and_common_conf():
++    """Оркестратор и общий conf не знают internals компонентов."""
++    lt = LIFECYCLE.read_text(encoding="utf-8")
++    ct = LIFECYCLE_CONF.read_text(encoding="utf-8")
++    for tok in ("hermes", "Hermes", "JOB_ID", "cron resume", "cron pause", "opera", "Opera", "9222"):
++        assert tok not in lt, tok
++    for tok in ("hermes", "Hermes", "JOB_ID", "9222"):
++        assert tok not in ct, tok
+\ No newline at end of file
