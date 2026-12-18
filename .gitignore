@@ -29,3 +29,6 @@ IDEA.md
 .idea/
 .vscode/
 .hermes/
+docs/
+specs/
+.specify/
